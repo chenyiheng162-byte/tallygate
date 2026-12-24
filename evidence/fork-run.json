@@ -1,0 +1,69 @@
+{
+  "forkBlock": "141262199",
+  "edge": {
+    "count": 11705,
+    "left": [
+      "0x2c13e6d3a741ff450db32d00e8981e010a93f72c433ba59cad77462956342a99",
+      "0x4fac216044b0dd1f578bb15bfdc82df6d4044c3bcd8c6109530c376f4ccc9349",
+      "0x872ab12a3caf9a9d2f233d454899c60df9fe1567b0997caba1fa9eccc37ce156",
+      "0x87ae8520cc9b272a008c8f28ef5ac5e05e23669035298dacaf8196f34e026a99",
+      "0x33eb4fb11d5b8c60efd4798c76eb9a9ff74a99c381cfdb80b617e3f2a2bf9639",
+      "0xfcd13ec139a66afdd6e8ce7dfda73a6752300c2be316c0cea13c94d3a8a5bbd8",
+      "0xab8bc8e54108b3d03e30ddf1609fba3cbeb7c1c098d8d48b29f61baf1d70c94c",
+      "0xb148f155bc8f5d3021794de11bdf779920738be2ec4cc4842d1d360d2d5fc6ec",
+      "0x3561e5449fa6973b35935ae4e71b44d4ed866107c865a8a58c3e5cca5ea25d8f",
+      "0xb01b3ffa07599b6712e0f9ea6825a32287aa5c247a533ea5b0cdc83472dd510c",
+      "0xa5f8a4e606a631c2fdd4854e083f3477cc3e2b8a662edbd83bb3bd3db6b46af8",
+      "0xb79270deabc49d1b4a80ca9db49fac094a7d861d6faf37ee56f52d853d9260de",
+      "0xf77d52d3097a7b3f0da58d20df56dc7cb6c50b884f7b6b8074076631db9e6cbe",
+      "0xb75edbadc15e4bccaed0ae40e14341b0f4c23a87757eaca6ee6ea6c5490b9fdf"
+    ]
+  },
+  "item": {
+    "seller": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+    "token": "0x55d398326f99059fF775485246999027B3197955",
+    "price": "5000000000000000000",
+    "valueRef": "0x2f3dd88c6a0cfec8de6117cbcfd7779fc9183a98ebdad009545a461dbb3f2a9e",
+    "nkCommitment": "0x65c1db06695b32c2d8a0cb4d6b0209d4f6abd471ea21ccb51c73c627c16b6f66"
+  },
+  "order": {
+    "chainId": 56,
+    "gate": "0xe847321ad991b22ff5babb00663d9f6804504e59",
+    "itemId": "0",
+    "holder": "0x3c44cdddb6a900fa2b585dd299e03d12fa4293bc",
+    "salt": "0xf1efc36dc90b394d28795d2f09baae7487c09ed86a72bdb15c567f6de1fcbb15"
+  },
+  "receipt": {
+    "salt": "0xf1efc36dc90b394d28795d2f09baae7487c09ed86a72bdb15c567f6de1fcbb15",
+    "nonce": "0x5c785e0205da8f03065fd6753230a100fc1e717b45a4476df15e883cc3f11625",
+    "leafIndex": "11706",
+    "siblings": [
+      "0x975ea0f712ce5670635bf6b41913bc2dab9b6ca74b9d82a63c9bca8dc085d963",
+      "0x16283f7e8afbc6c28b4541ec3704841ed6ba401b49a1d3b87034f373ded3c6fe",
+      "0x78da8fe62dc0b46ba21971b6ab1b873c071f16a5f3f102216b8660884c3712e9",
+      "0x87ae8520cc9b272a008c8f28ef5ac5e05e23669035298dacaf8196f34e026a99",
+      "0x33eb4fb11d5b8c60efd4798c76eb9a9ff74a99c381cfdb80b617e3f2a2bf9639",
+      "0xfcd13ec139a66afdd6e8ce7dfda73a6752300c2be316c0cea13c94d3a8a5bbd8",
+      "0xf4987c63cdab12aafee277155a5d06f67bf721027acd9106b3af895128616899",
+      "0xb148f155bc8f5d3021794de11bdf779920738be2ec4cc4842d1d360d2d5fc6ec",
+      "0x3561e5449fa6973b35935ae4e71b44d4ed866107c865a8a58c3e5cca5ea25d8f",
+      "0x18db5dfe794336af2963876d47dc97738b45276ecb326e53431bbf734cab79f0",
+      "0xa5f8a4e606a631c2fdd4854e083f3477cc3e2b8a662edbd83bb3bd3db6b46af8",
+      "0xb79270deabc49d1b4a80ca9db49fac094a7d861d6faf37ee56f52d853d9260de",
+      "0xfebc00e0f250cd3a1c33e60dd4b620f5661d831f65ed4364a5eeb46753adf661",
+      "0xb75edbadc15e4bccaed0ae40e14341b0f4c23a87757eaca6ee6ea6c5490b9fdf"
+    ]
+  },
+  "commitment": "0x739e85c71a422b545b36e1a8732499d4222d5e0a5c2f94bf963a730b4998627b",
+  "root": "0x6f2a018dc0c9ffbd725b4cb27572eb5b143ef09e4fdb2353a3cde34319766ae8",
+  "logicRef": "0xbcab4a348e091a47923a602d09d79077ff8a31f227355c9acdf628b6900db9f3",
+  "gas": {
+    "deposit": "261245",
+    "payment": "187806",
+    "claim": "141367"
+  },
+  "payer": "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266",
+  "forwarder": "0x4902fDf89CaA9F5957892367FE6ef2fa65Daa607",
+  "adapter": "0x96F77C57a9fD3C3bD9fa249dEd3D81335BFD053b",
+  "proof": "stubbed"
+}

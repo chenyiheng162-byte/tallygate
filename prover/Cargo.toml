@@ -1,0 +1,22 @@
+[package]
+name = "tallygate-prover"
+description = "Proves AnomaPay transactions on your own machine, for the fork test"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0"
+publish = false
+
+[dependencies]
+# The circuits are pinned exactly: another build has another image id, which the deployed contracts refuse.
+anoma-rm-risc0 = { version = "=2.1.0", default-features = false, features = ["transaction", "prove", "aggregation"] }
+anoma-rm-risc0-gadgets = "=2.1.0"
+anomapay_erc20_library = "=2.1.0"
+anomapay_erc20_witness = "=2.1.0"
+anyhow = "1"
+hex = "0.4"
+k256 = "=0.13.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+debug = false

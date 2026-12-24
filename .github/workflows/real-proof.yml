@@ -1,0 +1,51 @@
+# Buys an item on a local fork of BNB Smart Chain with real zero-knowledge proofs. Nothing in AnomaPay is replaced.
+# RISC Zero can wrap a proof into Groth16 only on x86-64 with Docker, which is what this runner has.
+# `constraints` is quick and stands alone: it runs AnomaPay's circuits on the same purchase without making a proof.
+name: real proof
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  # An archive node: the proofs take hours, and the state of the fork block must still be there at the end.
+  BSC_RPC: https://bsc.api.pocket.network
+  PROVER: ${{ github.workspace }}/prover/target/release/tallygate-prover
+jobs:
+  constraints:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - run: npx hardhat build
+      - run: cargo build --release --locked --manifest-path prover/Cargo.toml
+      - uses: actions/upload-artifact@v4
+        with: { name: prover, path: prover/target/release/tallygate-prover, if-no-files-found: error }
+      - name: Check every circuit constraint without a proof
+        run: PROVER_MODE=check node --test --test-timeout=900000 test/fork.test.mjs
+  prove:
+    needs: constraints
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - run: npx hardhat build
+      - uses: actions/download-artifact@v4
+        with: { name: prover, path: prover/target/release }
+      - run: chmod +x "$PROVER"
+      - name: Make room, add swap
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+          sudo fallocate -l 16G /tally.swap && sudo chmod 600 /tally.swap && sudo mkswap /tally.swap && sudo swapon /tally.swap
+          df -h / && free -h
+      # The image that risc0-groth16 3.0.7 (prover/Cargo.lock) calls. Fetched first, so that a failure shows early.
+      - run: docker pull risczero/risc0-groth16-prover:v2026-12-01.1
+      - name: Deposit, pay, claim and withdraw with real proofs
+        run: PROVER_MODE=prove RECORD=1 node --test --test-timeout=19800000 test/fork.test.mjs
+      - uses: actions/upload-artifact@v4
+        with: { name: real-proof-run, path: evidence/real-proof-run.json, if-no-files-found: error }

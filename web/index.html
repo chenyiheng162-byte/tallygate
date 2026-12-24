@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tallygate: a pass for a private payment</title>
+<meta name="description" content="Pay privately with AnomaPay, open a gate with any wallet. A contract checks the payment on BNB Chain without learning who paid.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M3 4h26v10h-5l-2-4-2 4h-6l-2-4-2 4H3z' fill='%23c98b3c'/%3E%3Cpath d='M3 28h26V18h-5l-2-4-2 4h-6l-2-4-2 4H3z' fill='%23204b46'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<header>
+  <a class="name" href="#top">Tallygate</a>
+  <nav><a href="#ran">What ran</a><a href="#how">How it works</a></nav>
+</header>
+<main id="top">
+  <section class="intro">
+    <h1>Pay in private.<br>Open the gate with any wallet.</h1>
+    <p>Tallygate is a contract that gives a pass for an AnomaPay payment. It checks that the shop was paid. The chain does not show which wallet paid.</p>
+  </section>
+
+  <section class="desk" aria-label="Try it">
+    <div class="ticket">
+      <p class="what">Example item</p>
+      <h2>Night train, one berth</h2>
+      <p class="price">5 USDT</p>
+      <button id="pay" class="main">Pay privately</button>
+      <p class="small">A simulation. No wallet, no money: the page adds your payment to its own copy of AnomaPay's tree.</p>
+    </div>
+    <div class="result">
+      <svg id="stick" viewBox="0 -10 640 210" role="img" aria-labelledby="sticktitle"><title id="sticktitle">Two halves of a tally stick</title></svg>
+      <p id="verdict" role="status">Two halves of one stick: your receipt, and AnomaPay's tree on BNB Chain.</p>
+      <p id="why" class="small">Pay to cut yours.</p>
+    </div>
+    <div class="cheats" id="cheats" hidden>
+      <h3>Now try to cheat</h3>
+      <div class="row">
+        <button data-try="valid">Honest receipt</button>
+        <button data-try="wallet">Steal it for another wallet</button>
+        <button data-try="price">Pay 4.99 instead</button>
+        <button data-try="self">Pay yourself</button>
+        <button data-try="withdraw">Withdraw, call it a payment</button>
+        <button data-try="twice">Use it twice</button>
+      </div>
+    </div>
+    <details id="details" hidden>
+      <summary>The numbers behind this check</summary>
+      <dl id="numbers"></dl>
+    </details>
+  </section>
+
+  <section id="live">
+    <h2>The tree is the real one</h2>
+    <p id="livetext">Reading AnomaPay's tree from BNB Chain…</p>
+  </section>
+
+  <section id="ran">
+    <h2>What ran, and what did not</h2>
+    <p>We ran a whole purchase on a local copy of BNB Chain, against the contracts AnomaPay uses there today: deposit, private payment, pass, and the shop's withdrawal.</p>
+    <table><tbody id="runs"></tbody></table>
+    <p id="proof"></p>
+    <p>Nothing was sent to the public chain, and Tallygate is not deployed there. It has not been audited.</p>
+  </section>
+
+  <section id="how">
+    <h2>How it works</h2>
+    <ol>
+      <li><b>The shop lists an item</b> with a price and the public keys of its AnomaPay Pay Address.</li>
+      <li><b>The buyer pays inside AnomaPay.</b> Each payment note has a random seed. The buyer uses a hash of the order there: this gate, this item, this pass holder, and a secret salt. The chain shows one more commitment, like any other payment.</li>
+      <li><b>The buyer shows the receipt</b> from any wallet. The contract rebuilds the note from the shop's keys, the price and the order, and checks that AnomaPay's tree contains it.</li>
+    </ol>
+    <p>The money goes straight to the shop's private balance. Tallygate never holds it and has no owner. Seeing a receipt does not let anybody spend the note.</p>
+    <h3>What a claim reveals</h3>
+    <p>That this item was paid for, for how much, by which note, and who holds the pass. It does not reveal the wallet that paid. If you deposited exactly 5 USDT a minute earlier, though, anybody can guess. A shop that delivers off chain can check the receipt with a free read, and then nothing is published.</p>
+    <h3>What it needs</h3>
+    <p>A client that lets the buyer choose the seed. AnomaPay's app does not offer that today; its open source SDK can build such a note. If the seed is wrong, the shop still has the money but the gate stays shut, so the buyer has to ask the shop.</p>
+  </section>
+</main>
+<footer>Tallygate is an independent project and is not run by AnomaPay or Heliax. AnomaPay decides where its service is available.</footer>
+</body>
+</html>

@@ -1,0 +1,139 @@
+import * as note from '../src/note.js';
+import { ADAPTER, FORWARDER, USDT } from '../src/anomapay.js';
+
+const RPC = ['https://bsc-rpc.publicnode.com', 'https://bsc-dataseed.bnbchain.org'];
+const PRICE = 5n * 10n ** 18n;
+const { edge: savedEdge, logicRef, item: shop, order: savedOrder } = FORK_RUN;
+const $ = (id) => document.getElementById(id);
+const random = (n = 32) => note.hex(crypto.getRandomValues(new Uint8Array(n)));
+const short = (h) => `${h.slice(0, 8)}…${h.slice(-6)}`;
+
+// ---- AnomaPay's tree on BNB Chain ----
+let edge = savedEdge;
+async function call(url, data, block) {
+  const r = await fetch(url, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, signal: AbortSignal.timeout(8000),
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: data ? 'eth_call' : 'eth_blockNumber', params: data ? [{ to: ADAPTER, data }, block] : [] }),
+  });
+  const { result, error } = await r.json();
+  if (error || !result) throw new Error(error?.message ?? 'empty answer');
+  return result;
+}
+const words = (h) => h.slice(2).match(/.{64}/g).map((w) => '0x' + w);
+async function readEdge(url) {
+  const block = await call(url);
+  const [count, left, root] = await Promise.all(SELECTORS.map((s) => call(url, s, block)));
+  return { block: Number(block), count: Number(count), left: words(left).slice(2), root };
+}
+// commitmentCount(), commitmentTreeLeftSiblings(), latestCommitmentTreeRoot()
+const SELECTORS = ['0xc44956d1', '0x663cbf9d', '0xbdeb442d'];
+
+(async () => {
+  for (const url of RPC) {
+    try {
+      const live = await readEdge(url);
+      const root = new note.TreeEdge(live.count, live.left).root();
+      if (root !== live.root) throw new Error('the roots differ');
+      edge = live;
+      $('livetext').textContent = `AnomaPay holds ${live.count.toLocaleString('en')} notes on BNB Chain at block ${live.block.toLocaleString('en')}. `
+        + `This page rebuilt the root of their tree from ${live.left.length} hashes and got ${short(root)}, the same as the contract. Your simulated payment is added to a copy of this tree.`;
+      return;
+    } catch { /* try the next node */ }
+  }
+  $('livetext').textContent = `BNB Chain did not answer, so this page uses the tree as it was at our test run: ${savedEdge.count.toLocaleString('en')} notes.`;
+})();
+
+// ---- The simulated purchase ----
+const item = { token: USDT, price: PRICE, valueRef: shop.valueRef, nkCommitment: shop.nkCommitment };
+const gate = savedOrder.gate;
+let honest;
+
+/** Adds a payment note to a copy of the tree. `change` is what a cheater does differently. */
+function pay(holder, change = {}) {
+  const order = { chainId: 56, gate, itemId: 0, holder, salt: random() };
+  const paid = { ...note.orderNote({ logicRef, forwarder: FORWARDER, item, order, nonce: random() }), ...change };
+  const leaf = note.commitment(paid);
+  const tree = new note.TreeEdge(edge.count, edge.left, [leaf, random()]); // the second note is the change
+  return { order, leaf, root: tree.root(), receipt: { salt: order.salt, nonce: paid.nonce, ...tree.path(leaf) } };
+}
+const check = (p, holder = p.order.holder, used = false) => note.checkReceipt({
+  logicRef, forwarder: FORWARDER, item, order: { ...p.order, holder }, receipt: p.receipt, isRoot: (r) => r === p.root, isUsed: () => used,
+});
+
+const attempts = {
+  valid: () => [honest, check(honest), 'The contract rebuilt your note and found it in the tree. Your new wallet gets the pass.'],
+  wallet: () => [honest, check(honest, random(20)), 'The seed of the note names your wallet. With another one the contract rebuilds a note that does not exist.'],
+  price: () => cheat({ quantity: 499n * 10n ** 16n }, 'The contract puts the listed price into the note it rebuilds. A smaller payment is another note.'),
+  self: () => cheat({ valueRef: random(), nkCommitment: random() }, "The contract uses the shop's keys. A note that pays you is another note."),
+  withdraw: () => cheat({ isEphemeral: true }, 'A withdrawal leaves a commitment too, marked as such. The contract only accepts money the shop can spend.'),
+  twice: () => [honest, check(honest, undefined, true), 'The contract remembers every note it has accepted.'],
+};
+function cheat(change, why) {
+  const p = pay(honest.order.holder, change);
+  return [p, check(p), why];
+}
+const said = { Valid: 'Gate open', NotInPool: 'Gate shut: no such payment', AlreadyUsed: 'Gate shut: receipt already used' };
+
+function show(name) {
+  const [p, result, why] = attempts[name]();
+  $('verdict').textContent = said[result.status];
+  $('verdict').className = result.status === 'Valid' ? 'good' : 'bad';
+  $('why').textContent = why;
+  for (const b of document.querySelectorAll('[data-try]')) b.setAttribute('aria-pressed', String(b.dataset.try === name));
+  draw(result.root, p.root, result.status === 'Valid' ? 0 : 26);
+  const rows = {
+    'Pass holder': p.order.holder, 'Secret salt': p.receipt.salt, 'Note the contract rebuilds': result.commitment, 'Note that was paid': p.leaf,
+    'Root it leads to': result.root, 'Root of the tree': p.root,
+  };
+  $('numbers').replaceChildren(...Object.entries(rows).flatMap(([k, v]) => [el('dt', k), el('dd', v)]));
+}
+const el = (tag, text) => Object.assign(document.createElement(tag), { textContent: text });
+
+// ---- The stick: both halves are cut from the first bytes of a root, so equal roots fit. ----
+const NS = 'http://www.w3.org/2000/svg';
+const cut = (root) => note.bytes(root).subarray(0, 14).reduce((d, b, i) => {
+  const x = 44 + i * 40;
+  return `${d} L${x} 95 L${x + 10} ${95 + (b / 255 - 0.5) * 54} L${x + 20} 95`;
+}, 'M8 95') + ' L632 95';
+function draw(mine, theirs, gap) {
+  const half = (root, side, fill, label, y, ink) => {
+    const g = document.createElementNS(NS, 'g');
+    const path = document.createElementNS(NS, 'path');
+    path.setAttribute('d', `${cut(root)} L632 ${side < 0 ? 28 : 162} Q632 ${side < 0 ? 20 : 170} 624 ${side < 0 ? 20 : 170} L16 ${side < 0 ? 20 : 170} Q8 ${side < 0 ? 20 : 170} 8 ${side < 0 ? 28 : 162} Z`);
+    path.setAttribute('fill', fill);
+    const text = document.createElementNS(NS, 'text');
+    for (const [k, v] of Object.entries({ x: 24, y, fill: ink, 'font-size': 19, 'font-weight': 600 })) text.setAttribute(k, v);
+    text.textContent = label;
+    g.append(path, text);
+    g.style.transform = `translateY(${side * gap}px)`;
+    return g;
+  };
+  $('stick').querySelectorAll('g').forEach((g) => g.remove());
+  $('stick').append(half(mine, -1, '#c98b3c', 'Your receipt', 47, '#2b1b06'), half(theirs, 1, '#204b46', "AnomaPay's tree", 156, '#fff'));
+}
+
+$('pay').addEventListener('click', () => {
+  honest = pay(random(20));
+  $('cheats').hidden = $('details').hidden = false;
+  $('pay').textContent = 'Pay again';
+  show('valid');
+  $('verdict').scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+});
+$('cheats').addEventListener('click', (e) => e.target.dataset.try && show(e.target.dataset.try));
+draw(random(), random(), 14);
+
+// ---- The recorded runs ----
+const gas = (n) => `${Number(n).toLocaleString('en')} gas`;
+const run = REAL_PROOF_RUN ?? FORK_RUN;
+$('runs').replaceChildren(...[
+  ['Deposit 20 USDT through Permit2', gas(run.gas.deposit)],
+  ['Pay the shop 5 USDT in private, keep 15 as change. No token moved on the chain', gas(run.gas.payment)],
+  ['Give the pass to a wallet that never held the money, sent by a third wallet', gas(run.gas.claim)],
+].map(([a, b]) => { const tr = document.createElement('tr'); tr.append(el('td', a), el('td', b)); return tr; }));
+const again = note.checkReceipt({
+  logicRef: run.logicRef, forwarder: run.forwarder, item: run.item, order: run.order, receipt: run.receipt, isRoot: (r) => r === run.root, isUsed: () => false,
+});
+$('proof').textContent = (REAL_PROOF_RUN
+  ? 'Every transaction carried a real Groth16 proof that we made with the public circuits, and the RISC Zero verifier AnomaPay uses accepted it. '
+  : "One part was replaced: the check of the zero-knowledge proof accepts everything in this run. AnomaPay's tree, nullifiers, balance check, token forwarder, Permit2 and USDT were the real contracts. The repository has a workflow that makes real proofs; it has not run yet. ")
+  + (again.status === 'Valid' ? `This page has just checked the receipt of that run again: it leads to root ${short(again.root)}.` : 'The recorded receipt does not check out in this page.');

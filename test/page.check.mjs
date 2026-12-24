@@ -1,0 +1,87 @@
+// Opens the built page in headless Chrome, buys, tries every way to cheat, and checks both screen widths.
+// CHROME=<path> SHOTS=<directory for screenshots, optional> node test/page.check.mjs
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { createServer } from 'node:http';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { extname, join } from 'node:path';
+
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' };
+const server = createServer(async (q, r) => {
+  const name = q.url === '/' ? 'index.html' : q.url.slice(1).split('?')[0];
+  if (!/^[\w.-]+$/.test(name)) return r.writeHead(404).end();
+  const body = await readFile(join('dist', name)).catch(() => null);
+  r.writeHead(body ? 200 : 404, { 'content-type': types[extname(name)] ?? 'text/plain' }).end(body);
+}).listen(0, '127.0.0.1');
+await new Promise((ok) => server.once('listening', ok));
+const url = `http://127.0.0.1:${server.address().port}/`;
+
+const profile = await mkdtemp(join(tmpdir(), 'tallygate-page-'));
+const chrome = spawn(process.env.CHROME ?? 'google-chrome', ['--headless=new', '--mute-audio', '--disable-gpu', '--no-first-run',
+  '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
+const closed = new Promise((ok) => chrome.once('close', ok));
+try {
+  const endpoint = await new Promise((ok, no) => {
+    let log = '';
+    chrome.once('error', no);
+    chrome.stderr.on('data', (d) => { log += d; const m = log.match(/ws:\/\/\S+/); if (m) ok(m[0]); });
+    setTimeout(() => no(new Error('Chrome did not start')), 30_000).unref();
+  });
+  const ws = new WebSocket(endpoint);
+  await new Promise((ok, no) => { ws.onopen = ok; ws.onerror = no; });
+  let id = 0;
+  const waiting = new Map();
+  const problems = [];
+  ws.onmessage = ({ data }) => {
+    const m = JSON.parse(data);
+    if (m.id) { const w = waiting.get(m.id); waiting.delete(m.id); m.error ? w.no(new Error(m.error.message)) : w.ok(m.result); }
+    if (m.method === 'Runtime.exceptionThrown') problems.push(m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text);
+  };
+  const send = (method, params = {}, sessionId) => new Promise((ok, no) => { waiting.set(++id, { ok, no }); ws.send(JSON.stringify({ id, method, params, sessionId })); });
+  const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
+  const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
+  const page = (m, p) => send(m, p, sessionId);
+  const js = async (expression) => {
+    const r = await page('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+    if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description);
+    return r.result.value;
+  };
+  const pause = (ms) => new Promise((ok) => setTimeout(ok, ms));
+  const shot = async (name) => process.env.SHOTS && writeFile(join(process.env.SHOTS, name), Buffer.from((await page('Page.captureScreenshot')).data, 'base64'));
+  await page('Runtime.enable');
+  await page('Page.enable');
+
+  for (const [width, height] of [[375, 812], [1280, 800]]) {
+    await page('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width < 700 });
+    await page('Page.navigate', { url });
+    for (let i = 0; i < 100 && !(await js("document.getElementById('livetext')?.textContent.match(/same as the contract|did not answer/) ? 1 : 0")); i++) await pause(250);
+    const live = await js("document.getElementById('livetext').textContent");
+    const inView = (what) => js(`(() => { const r = document.getElementById('${what}').getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; })()`);
+    assert.ok(await inView('pay'), `${width}: the main button is on the first screen`);
+    await shot(`${width}-start.png`);
+    await js("document.getElementById('pay').click()");
+    await pause(900);
+    assert.equal(await js("document.getElementById('verdict').textContent"), 'Gate open');
+    assert.ok(await inView('verdict'), `${width}: the answer is on the screen`);
+    await shot(`${width}-open.png`);
+    for (const [name, answer] of Object.entries({ wallet: 'no such payment', price: 'no such payment', self: 'no such payment', withdraw: 'no such payment', twice: 'already used', valid: 'Gate open' })) {
+      await js(`document.querySelector('[data-try=${name}]').click()`);
+      assert.match(await js("document.getElementById('verdict').textContent"), new RegExp(answer), name);
+      if (name === 'wallet') { await pause(600); await shot(`${width}-shut.png`); }
+    }
+    assert.match(await js("document.getElementById('proof').textContent"), /checked the receipt of that run again/);
+    await js("document.getElementById('details').open = true");
+    assert.ok((await js('document.documentElement.scrollWidth')) <= width, `${width}: no sideways scrolling`);
+    await js("document.getElementById('ran').scrollIntoView({ behavior: 'instant' })");
+    await shot(`${width}-ran.png`);
+    console.log(`${width}x${height} ok. ${live}`);
+  }
+  assert.deepEqual(problems, []);
+  await send('Browser.close').catch(() => {});
+} finally {
+  chrome.kill();
+  await closed;
+  server.close();
+  await rm(profile, { recursive: true, force: true, maxRetries: 5 });
+}
