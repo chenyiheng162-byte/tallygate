@@ -26,6 +26,10 @@ h3 { font-size: 17px; margin-top: 10px; }
 #verdict.good { color: var(--pine); }
 #verdict.bad { color: var(--bad); }
 #why { margin-top: 4px; font-size: 15px; }
+#node { margin-top: 8px; padding-left: 10px; border-left: 3px solid var(--line); }
+#node:empty { display: none; }
+#node.done { border-color: var(--pine); }
+#node.differs { border-color: var(--bad); color: var(--bad); }
 button { font: inherit; font-size: 15px; padding: 9px 13px; border: 1px solid var(--pine); border-radius: 5px; background: var(--card); color: var(--pine); cursor: pointer; }
 button:hover { background: #e8efea; }
 button[aria-pressed="true"], button.main { background: var(--pine); color: #fff; }

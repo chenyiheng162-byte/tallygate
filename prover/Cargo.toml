@@ -6,11 +6,15 @@ edition = "2024"
 license = "GPL-3.0"
 publish = false
 
+[features]
+# Without this feature only `check` works. It needs no prover, so it builds in a few minutes on any machine.
+prove = ["dep:anomapay_erc20_library", "anoma-rm-risc0/prove", "anoma-rm-risc0/aggregation"]
+
 [dependencies]
 # The circuits are pinned exactly: another build has another image id, which the deployed contracts refuse.
-anoma-rm-risc0 = { version = "=2.1.0", default-features = false, features = ["transaction", "prove", "aggregation"] }
+anoma-rm-risc0 = { version = "=2.1.0", default-features = false, features = ["transaction"] }
 anoma-rm-risc0-gadgets = "=2.1.0"
-anomapay_erc20_library = "=2.1.0"
+anomapay_erc20_library = { version = "=2.1.0", optional = true }
 anomapay_erc20_witness = "=2.1.0"
 anyhow = "1"
 hex = "0.4"

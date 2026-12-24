@@ -1,4 +1,5 @@
 import * as note from '../src/note.js';
+import { gateCall, readAnswer } from '../src/live.js';
 import { ADAPTER, FORWARDER, USDT } from '../src/anomapay.js';
 
 const RPC = ['https://bsc-rpc.publicnode.com', 'https://bsc-dataseed.bnbchain.org'];
@@ -11,9 +12,12 @@ const short = (h) => `${h.slice(0, 8)}…${h.slice(-6)}`;
 // ---- AnomaPay's tree on BNB Chain ----
 let edge = savedEdge;
 async function call(url, data, block) {
+  return request(url, data ? 'eth_call' : 'eth_blockNumber', data ? [{ to: ADAPTER, data }, block] : []);
+}
+async function request(url, method, params) {
   const r = await fetch(url, {
     method: 'POST', headers: { 'content-type': 'application/json' }, signal: AbortSignal.timeout(8000),
-    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: data ? 'eth_call' : 'eth_blockNumber', params: data ? [{ to: ADAPTER, data }, block] : [] }),
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
   });
   const { result, error } = await r.json();
   if (error || !result) throw new Error(error?.message ?? 'empty answer');
@@ -36,7 +40,7 @@ const SELECTORS = ['0xc44956d1', '0x663cbf9d', '0xbdeb442d'];
       if (root !== live.root) throw new Error('the roots differ');
       edge = live;
       $('livetext').textContent = `AnomaPay holds ${live.count.toLocaleString('en')} notes on BNB Chain at block ${live.block.toLocaleString('en')}. `
-        + `This page rebuilt the root of their tree from ${live.left.length} hashes and got ${short(root)}, the same as the contract. Your simulated payment is added to a copy of this tree.`;
+        + `This page rebuilt the root of their tree from ${live.left.length} hashes and got ${short(root)}, the same as the contract. Your pretended payment is added to a copy of this tree.`;
       return;
     } catch { /* try the next node */ }
   }
@@ -46,6 +50,7 @@ const SELECTORS = ['0xc44956d1', '0x663cbf9d', '0xbdeb442d'];
 // ---- The simulated purchase ----
 const item = { token: USDT, price: PRICE, valueRef: shop.valueRef, nkCommitment: shop.nkCommitment };
 const gate = savedOrder.gate;
+const stranger = random(20);
 let honest;
 
 /** Adds a payment note to a copy of the tree. `change` is what a cheater does differently. */
@@ -62,7 +67,7 @@ const check = (p, holder = p.order.holder, used = false) => note.checkReceipt({
 
 const attempts = {
   valid: () => [honest, check(honest), 'The contract rebuilt your note and found it in the tree. Your new wallet gets the pass.'],
-  wallet: () => [honest, check(honest, random(20)), 'The seed of the note names your wallet. With another one the contract rebuilds a note that does not exist.'],
+  wallet: () => [honest, check(honest, stranger), 'The seed of the note names your wallet. With another one the contract rebuilds a note that does not exist.'],
   price: () => cheat({ quantity: 499n * 10n ** 16n }, 'The contract puts the listed price into the note it rebuilds. A smaller payment is another note.'),
   self: () => cheat({ valueRef: random(), nkCommitment: random() }, "The contract uses the shop's keys. A note that pays you is another note."),
   withdraw: () => cheat({ isEphemeral: true }, 'A withdrawal leaves a commitment too, marked as such. The contract only accepts money the shop can spend.'),
@@ -74,8 +79,10 @@ function cheat(change, why) {
 }
 const said = { Valid: 'Gate open', NotInPool: 'Gate shut: no such payment', AlreadyUsed: 'Gate shut: receipt already used' };
 
+let asked = 0;
 function show(name) {
   const [p, result, why] = attempts[name]();
+  ask(name, p, result);
   $('verdict').textContent = said[result.status];
   $('verdict').className = result.status === 'Valid' ? 'good' : 'bad';
   $('why').textContent = why;
@@ -86,6 +93,26 @@ function show(name) {
     'Root it leads to': result.root, 'Root of the tree': p.root,
   };
   $('numbers').replaceChildren(...Object.entries(rows).flatMap(([k, v]) => [el('dt', k), el('dd', v)]));
+}
+/** The page has answered with its own arithmetic. Now a BNB Chain node runs the contract itself on the same receipt. */
+async function ask(name, p, result) {
+  const mine = ++asked;
+  const say = (text, state) => mine === asked && Object.assign($('node'), { textContent: text, className: `small ${state}` });
+  say('Asking a BNB Chain node to run the contract…', '');
+  const params = gateCall({
+    gate, code: FORK_RUN.gateCode, item, order: name === 'wallet' ? { ...p.order, holder: stranger } : p.order,
+    receipt: p.receipt, root: p.root, used: name === 'twice' ? p.leaf : undefined,
+  });
+  for (const url of RPC) {
+    let answer;
+    try { answer = readAnswer(await request(url, 'eth_call', params)); } catch { continue; }
+    if (answer.status === result.status && answer.commitment === result.commitment) {
+      return say(`A BNB Chain node just ran the Tallygate contract on this receipt, with AnomaPay's live contracts. Its answer: ${answer.status}.`, 'done');
+    }
+    if (answer.status === 'AnomaPayPaused' || answer.status === 'LogicDenied') return say(`A BNB Chain node ran the contract. AnomaPay is stopped right now, so the real gate is shut: ${answer.status}.`, 'done');
+    return say(`The contract on a BNB Chain node disagrees with this page: ${answer.status}.`, 'differs');
+  }
+  say('No BNB Chain node answered, so only this page has checked the receipt.', 'silent');
 }
 const el = (tag, text) => Object.assign(document.createElement(tag), { textContent: text });
 
@@ -127,13 +154,15 @@ const gas = (n) => `${Number(n).toLocaleString('en')} gas`;
 const run = REAL_PROOF_RUN ?? FORK_RUN;
 $('runs').replaceChildren(...[
   ['Deposit 20 USDT through Permit2', gas(run.gas.deposit)],
-  ['Pay the shop 5 USDT in private, keep 15 as change. No token moved on the chain', gas(run.gas.payment)],
-  ['Give the pass to a wallet that never held the money, sent by a third wallet', gas(run.gas.claim)],
+  ['Pay the shop 5 USDT in private, sent by a relayer. No token moved on the chain', gas(run.gas.payment)],
+  ['Give the pass to a wallet that never held the money, sent by the relayer', gas(run.gas.claim)],
 ].map(([a, b]) => { const tr = document.createElement('tr'); tr.append(el('td', a), el('td', b)); return tr; }));
 const again = note.checkReceipt({
   logicRef: run.logicRef, forwarder: run.forwarder, item: run.item, order: run.order, receipt: run.receipt, isRoot: (r) => r === run.root, isUsed: () => false,
 });
 $('proof').textContent = (REAL_PROOF_RUN
   ? 'Every transaction carried a real Groth16 proof that we made with the public circuits, and the RISC Zero verifier AnomaPay uses accepted it. '
-  : "One part was replaced: the check of the zero-knowledge proof accepts everything in this run. AnomaPay's tree, nullifiers, balance check, token forwarder, Permit2 and USDT were the real contracts. The repository has a workflow that makes real proofs; it has not run yet. ")
+  : "One part was replaced: the check of the zero-knowledge proof accepts everything in this run. AnomaPay's tree, nullifiers, balance check, token forwarder, Permit2 and USDT were the real contracts. "
+    + (run.proof.startsWith('circuit') ? "Every transaction also passed the rules of AnomaPay's published circuits, run without making a proof. " : '')
+    + 'The repository has a workflow that makes real proofs; it has not run yet. ')
   + (again.status === 'Valid' ? `This page has just checked the receipt of that run again: it leads to root ${short(again.root)}.` : 'The recorded receipt does not check out in this page.');

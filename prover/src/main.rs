@@ -1,7 +1,7 @@
 //! Reads one AnomaPay action from stdin as JSON, writes the protocol adapter transaction to stdout as JSON.
 //!
 //! `check` runs the constraints of the compliance and transfer circuits natively and leaves the proof empty.
-//! `prove` makes the RISC Zero proofs, aggregates them and wraps them into one Groth16 proof.
+//! `prove` makes the RISC Zero proofs, aggregates them and wraps them into one Groth16 proof (cargo feature `prove`).
 
 use std::io::Read;
 
@@ -10,7 +10,6 @@ use anoma_rm_risc0::compliance::{self, ComplianceWitness};
 use anoma_rm_risc0::constants::COMPLIANCE_VK;
 use anoma_rm_risc0::kind_tree::KindTree;
 use anoma_rm_risc0::logic_instance::ExpirableBlob;
-use anoma_rm_risc0::logic_proof::LogicProver;
 use anoma_rm_risc0::merkle_path::MerklePath;
 use anoma_rm_risc0::nullifier_key::{NullifierKey, NullifierKeyCommitment};
 use anoma_rm_risc0::resource::{Resource, ResourceWitness, ResourceWitnessConsumed};
@@ -18,12 +17,17 @@ use anoma_rm_risc0::resource_logic::LogicCircuit;
 use anoma_rm_risc0::utils::words_to_bytes;
 use anoma_rm_risc0::{ActionAggregated, AggregationInstance, AggregationResourceInstance, Digest};
 use anoma_rm_risc0_gadgets::authority::{AuthoritySigningKey, AuthorityVerifyingKey};
-use anomapay_erc20_library::TransferLogic;
-use anomapay_erc20_witness::AUTH_SIGNATURE_DOMAIN;
+use anomapay_erc20_witness::call_type::CallType;
+use anomapay_erc20_witness::{
+    AUTH_SIGNATURE_DOMAIN, EncryptionInfo, ForwarderInfo, LabelInfo, PermitInfo, TokenTransferWitness, ValueInfo,
+};
 use anyhow::{Context, Result, anyhow, ensure};
 use k256::AffinePoint;
 use serde::Deserialize;
 use serde_json::{Value, json};
+
+/// The image id of AnomaPay's token circuit in anomapay_erc20_library 2.1.0. `prove` compares it with the library.
+const TRANSFER_CIRCUIT: &str = "bcab4a348e091a47923a602d09d79077ff8a31f227355c9acdf628b6900db9f3";
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -98,7 +102,7 @@ impl Note {
 }
 
 /// The compliance witness and one transfer witness per resource, in the order of the job.
-fn witnesses(job: &Job) -> Result<(ComplianceWitness, Vec<TransferLogic>, Digest)> {
+fn witnesses(job: &Job) -> Result<(ComplianceWitness, Vec<TokenTransferWitness>, Digest)> {
     let resources = job.resources.iter().map(|e| e.note.resource()).collect::<Result<Vec<_>>>()?;
     let mut compliance = Vec::new();
     for (entry, resource) in job.resources.iter().zip(&resources) {
@@ -133,65 +137,66 @@ fn witnesses(job: &Job) -> Result<(ComplianceWitness, Vec<TransferLogic>, Digest
 
     let forwarder = bytes(&job.forwarder)?;
     let token = bytes(&job.token)?;
+    let label = || LabelInfo { forwarder_addr: forwarder.clone(), erc20_token_addr: token.clone() };
     let mut logics = Vec::new();
     for (entry, resource) in job.resources.iter().zip(resources) {
-        logics.push(match &entry.role {
+        let mut w = TokenTransferWitness { resource, action_tree_root: root, ..Default::default() };
+        match &entry.role {
             Role::Deposit { nullifier_key, account, permit_nonce, permit_deadline, permit_signature } => {
-                TransferLogic::mint_resource_logic_with_permit(
-                    resource,
-                    root,
-                    NullifierKey::from_bytes(array(nullifier_key)?),
-                    forwarder.clone(),
-                    token.clone(),
-                    bytes(account)?,
-                    bytes(permit_nonce)?,
-                    bytes(permit_deadline)?,
-                    bytes(permit_signature)?,
-                )
+                w.is_consumed = true;
+                w.nf_key = Some(NullifierKey::from_bytes(array(nullifier_key)?));
+                w.label_info = Some(label());
+                w.forwarder_info = Some(ForwarderInfo {
+                    call_type: CallType::Wrap,
+                    ethereum_account_addr: bytes(account)?,
+                    permit_info: Some(PermitInfo {
+                        permit_nonce: bytes(permit_nonce)?,
+                        permit_deadline: bytes(permit_deadline)?,
+                        permit_sig: bytes(permit_signature)?,
+                    }),
+                });
             }
             Role::Spend { nullifier_key, authority_secret, encryption_key, .. } => {
                 let key = AuthoritySigningKey::from_bytes(&array(authority_secret)?).map_err(|e| anyhow!("{e:?}"))?;
-                TransferLogic::consume_persistent_resource_logic(
-                    resource,
-                    root,
-                    NullifierKey::from_bytes(array(nullifier_key)?),
-                    AuthorityVerifyingKey::from_signing_key(&key),
-                    point(encryption_key)?,
-                    key.sign(AUTH_SIGNATURE_DOMAIN, root.as_bytes()),
-                )
+                w.is_consumed = true;
+                w.nf_key = Some(NullifierKey::from_bytes(array(nullifier_key)?));
+                w.auth_sig = Some(key.sign(AUTH_SIGNATURE_DOMAIN, root.as_bytes()));
+                w.value_info = Some(ValueInfo {
+                    auth_pk: AuthorityVerifyingKey::from_signing_key(&key),
+                    encryption_pk: point(encryption_key)?,
+                });
             }
             Role::Pay { authority_key, discovery_key, encryption_key } => {
-                TransferLogic::create_persistent_resource_logic(
-                    resource,
-                    root,
-                    &point(discovery_key)?,
-                    AuthorityVerifyingKey::from_affine(point(authority_key)?),
-                    point(encryption_key)?,
-                    forwarder.clone(),
-                    token.clone(),
-                )
+                w.encryption_info = Some(EncryptionInfo::new(&point(discovery_key)?));
+                w.label_info = Some(label());
+                w.value_info = Some(ValueInfo {
+                    auth_pk: AuthorityVerifyingKey::from_affine(point(authority_key)?),
+                    encryption_pk: point(encryption_key)?,
+                });
             }
-            Role::Withdraw { account } => TransferLogic::burn_resource_logic(
-                resource,
-                root,
-                forwarder.clone(),
-                token.clone(),
-                bytes(account)?,
-            ),
-        });
+            Role::Withdraw { account } => {
+                w.label_info = Some(label());
+                w.forwarder_info = Some(ForwarderInfo {
+                    call_type: CallType::Unwrap,
+                    ethereum_account_addr: bytes(account)?,
+                    permit_info: None,
+                });
+            }
+        }
+        logics.push(w);
     }
     Ok((compliance::from_resources(compliance, &KindTree::empty()), logics, root))
 }
 
 /// Runs every constraint of the circuits without a proof.
-fn check(compliance: &ComplianceWitness, logics: &[TransferLogic], root: Digest) -> Result<AggregationInstance> {
+fn check(compliance: &ComplianceWitness, logics: &[TokenTransferWitness], root: Digest) -> Result<AggregationInstance> {
     let unit = compliance::constrain(compliance).map_err(|e| anyhow!("compliance circuit: {e:?}"))?;
     ensure!(unit.resource_instances.len() == logics.len(), "one transfer witness per resource");
     let mut resources = Vec::new();
     for (position, (instance, logic)) in unit.resource_instances.iter().zip(logics).enumerate() {
-        let out = logic.witness().constrain().map_err(|e| anyhow!("transfer circuit, resource {position}: {e:?}"))?;
+        let out = logic.constrain().map_err(|e| anyhow!("transfer circuit, resource {position}: {e:?}"))?;
         ensure!(out.tag == instance.tag() && out.is_consumed == instance.is_consumed(), "resource {position}: tags differ");
-        ensure!(TransferLogic::verifying_key() == instance.logic_ref(), "resource {position}: another logic");
+        ensure!(instance.logic_ref() == digest(TRANSFER_CIRCUIT)?, "resource {position}: another logic");
         resources.push(match instance.commitment_tree_root() {
             Some(commitment_tree_root) => AggregationResourceInstance::Consumed {
                 nullifier: instance.tag(),
@@ -218,17 +223,26 @@ fn check(compliance: &ComplianceWitness, logics: &[TransferLogic], root: Digest)
     })
 }
 
-fn prove(compliance: &ComplianceWitness, logics: &[TransferLogic]) -> Result<(AggregationInstance, Vec<u8>, Vec<u8>)> {
+#[cfg(not(feature = "prove"))]
+fn prove(_: &ComplianceWitness, _: &[TokenTransferWitness]) -> Result<(AggregationInstance, Vec<u8>, Vec<u8>)> {
+    anyhow::bail!("this build has no prover: build with `--features prove`")
+}
+
+#[cfg(feature = "prove")]
+fn prove(compliance: &ComplianceWitness, logics: &[TokenTransferWitness]) -> Result<(AggregationInstance, Vec<u8>, Vec<u8>)> {
     use anoma_rm_risc0::action::Action;
+    use anoma_rm_risc0::logic_proof::LogicProver;
     use anoma_rm_risc0::proving_system::{JournalEncoding, ProofType, encode_seal};
     use anoma_rm_risc0::transaction::{self, Delta, Transaction};
     use anoma_rm_risc0::{compliance_unit, delta_proof, logic_proof};
+    use anomapay_erc20_library::TransferLogic;
     use std::time::Instant;
 
+    ensure!(TransferLogic::verifying_key() == digest(TRANSFER_CIRCUIT)?, "the library has another circuit");
     let start = Instant::now();
     let mut inputs = Vec::new();
     for (position, logic) in logics.iter().enumerate() {
-        let proof = logic.prove(ProofType::Succinct).map_err(|e| anyhow!("transfer proof {position}: {e}"))?;
+        let proof = TransferLogic { witness: logic.clone() }.prove(ProofType::Succinct).map_err(|e| anyhow!("transfer proof {position}: {e}"))?;
         inputs.push(logic_proof::verifier_to_input(proof).map_err(|e| anyhow!("{e}"))?);
         eprintln!("transfer proof {position} done at {:?}", start.elapsed());
     }

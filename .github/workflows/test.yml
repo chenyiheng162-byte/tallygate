@@ -15,3 +15,13 @@ jobs:
       - run: npm run test:fork
       - run: npm run web
       - run: npm run test:page
+  # The same purchase and the same attacks, with every transaction run through AnomaPay's published circuits first.
+  circuits:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - run: npm run test:circuits

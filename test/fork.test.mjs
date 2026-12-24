@@ -1,4 +1,5 @@
 // A private payment through AnomaPay's own mainnet contracts on a local fork of BNB Smart Chain, then the pass.
+// PROVER_MODE=check also runs AnomaPay's circuits, without a proof, on every transaction.
 // REAL: protocol adapter, commitment tree, nullifier set, delta check, ERC-20 forwarder, Permit2 and USDT, all from the
 // forked chain. SIMULATED by default: the RISC Zero verifier is replaced (AcceptAnyProof). With PROVER_MODE=prove
 // nothing is replaced and every transaction carries a real Groth16 proof.
@@ -9,33 +10,38 @@ import hre from 'hardhat';
 import { encodeAbiParameters, erc20Abi, keccak256, parseEther, parseEventLogs, toHex } from 'viem';
 import * as note from '../src/note.js';
 import { ADAPTER, FORWARDER, PERMIT2, USDT, adapterAbi, forwarderAbi, routerAbi, verifierAbi } from '../src/anomapay.js';
+import { STATUS, gateCall, readAnswer } from '../src/live.js';
 import { actionTreeRoot, deposited, person, random32, received, signDeposit, spent, transaction, withdrawn } from './pool.mjs';
 
 const PRICE = parseEther('5');
 const DEPOSIT = parseEther('20');
 const REAL_PROOFS = Boolean(process.env.PROVER) && process.env.PROVER_MODE === 'prove';
-const PROOF = REAL_PROOFS ? 'groth16' : process.env.PROVER ? 'constraints checked, proof stubbed' : 'stubbed';
-const Status = ['Valid', 'NoSuchItem', 'AnomaPayPaused', 'LogicDenied', 'NotInPool', 'AlreadyUsed'];
-let viem, pub, buyer, seller, fresh, relayer, gate, logicRef, selector, kinds, itemId, verifierFacts;
+const CIRCUITS = Boolean(process.env.PROVER);
+const PROOF = REAL_PROOFS ? 'groth16' : CIRCUITS ? 'circuit constraints checked, proof stubbed' : 'stubbed';
+let viem, pub, rpc, buyer, seller, fresh, relayer, gate, logicRef, selector, kinds, itemId, verifierFacts, start;
+const leaves = []; // every note created since `start`, the edge of the mainnet tree at the fork
 const shop = person();
 const buyerKeys = person();
 const run = {};
 
 const read = (functionName, args = [], blockNumber) => pub.readContract({ address: ADAPTER, abi: adapterAbi, functionName, args, blockNumber });
 const edge = async () => new note.TreeEdge(Number(await read('commitmentCount')), [...(await read('commitmentTreeLeftSiblings'))]);
-async function execute(resources) {
+/** The tree as it is now. A wallet that spends from the newest root does not show when its note was made. */
+const tree = () => new note.TreeEdge(start.base, start.left, [...leaves]);
+async function execute(resources, sender = relayer) {
   const tx = await transaction(resources, selector, kinds);
   if (REAL_PROOFS) {
     const flip = (hex, at) => hex.slice(0, at) + (hex[at] === '0' ? '1' : '0') + hex.slice(at + 1);
     await assert.rejects(pub.simulateContract({
-      address: ADAPTER, abi: adapterAbi, functionName: 'execute', args: [{ ...tx, aggregationProof: flip(tx.aggregationProof, 100) }], account: buyer.account,
+      address: ADAPTER, abi: adapterAbi, functionName: 'execute', args: [{ ...tx, aggregationProof: flip(tx.aggregationProof, 100) }], account: sender.account,
     }), 'a damaged proof must not pass');
   }
-  const hash = await buyer.writeContract({ address: ADAPTER, abi: adapterAbi, functionName: 'execute', args: [tx], gas: 14_000_000n });
+  const hash = await sender.writeContract({ address: ADAPTER, abi: adapterAbi, functionName: 'execute', args: [tx], gas: 14_000_000n });
   const receipt = await pub.waitForTransactionReceipt({ hash });
   assert.equal(receipt.status, 'success');
-  const leaves = parseEventLogs({ abi: adapterAbi, logs: receipt.logs, eventName: 'ActionExecuted' }).flatMap((e) => e.args.commitments);
-  return { receipt, leaves };
+  leaves.push(...parseEventLogs({ abi: adapterAbi, logs: receipt.logs, eventName: 'ActionExecuted' }).flatMap((e) => e.args.commitments));
+  assert.equal(tree().root(), await read('latestCommitmentTreeRoot'));
+  return receipt;
 }
 const token = (quantity, owner, extra = {}) => ({
   logicRef, labelRef: note.labelRef(FORWARDER, USDT), quantity, valueRef: owner.valueRef, isEphemeral: false,
@@ -43,32 +49,28 @@ const token = (quantity, owner, extra = {}) => ({
 });
 const accountRef = (a) => a.toLowerCase().padEnd(66, '0');
 
-/** Deposits, returns the buyer's note with its place in the tree. */
+/** Deposits from the buyer's account and returns the note that the buyer then holds in the pool. */
 async function deposit(amount) {
-  const start = await edge();
   const source = token(amount, buyerKeys, { isEphemeral: true, valueRef: accountRef(buyer.account.address), nonce: random32() });
   const nf = note.nullifier(source, buyerKeys.nullifierKey);
   const mine = token(amount, buyerKeys, { nonce: note.createdNonce(0, [nf]) });
   const root = actionTreeRoot([nf, note.commitment(mine)]);
   const permit = await signDeposit({ wallet: buyer, token: USDT, amount, root });
-  const done = await execute([deposited(source, buyerKeys, permit), received(mine, buyerKeys)]);
-  const tree = new note.TreeEdge(start.base, start.left, done.leaves);
-  assert.equal(tree.root(), await read('latestCommitmentTreeRoot'));
-  return { mine, tree, ...done };
+  return { mine, tx: await execute([deposited(source, buyerKeys, permit), received(mine, buyerKeys)], buyer), root: tree().root() };
 }
 
-/** Pays the shop inside the pool. `change` lets a test damage the shop's note. */
-async function pay(from, order, change = {}) {
-  const start = await edge();
-  const nf = note.nullifier(from.mine, buyerKeys.nullifierKey);
+/** Pays the shop inside the pool. `change` lets a test damage the shop's note, `owner` is who receives it. */
+async function pay(mine, order, change = {}, owner = shop) {
+  const nf = note.nullifier(mine, buyerKeys.nullifierKey);
   const item = await gate.read.item([order.itemId]);
   const paid = { ...note.orderNote({ logicRef, forwarder: FORWARDER, item, order, nonce: note.createdNonce(0, [nf]) }), ...change };
-  const rest = token(from.mine.quantity - paid.quantity, buyerKeys, { nonce: note.createdNonce(1, [nf]) });
-  const out = paid.isEphemeral ? withdrawn(paid, buyer.account.address) : received(paid, shop);
-  const done = await execute([spent(from.mine, buyerKeys, from.tree), out, received(rest, buyerKeys)]);
-  const tree = new note.TreeEdge(start.base, start.left, done.leaves);
-  const at = tree.path(note.commitment(paid));
-  return { paid, mine: rest, tree, receipt: { salt: order.salt, nonce: paid.nonce, leafIndex: BigInt(at.leafIndex), siblings: at.siblings }, tx: done.receipt };
+  const rest = token(mine.quantity - paid.quantity, buyerKeys, { nonce: note.createdNonce(1, [nf]) });
+  const out = paid.isEphemeral ? withdrawn(paid, buyer.account.address) : received(paid, owner);
+  const spentFrom = tree();
+  const tx = await execute([spent(mine, buyerKeys, spentFrom), out, received(rest, buyerKeys)]);
+  const after = tree();
+  const at = after.path(note.commitment(paid));
+  return { paid, spentFrom: spentFrom.root(), root: after.root(), receipt: { salt: order.salt, nonce: paid.nonce, leafIndex: BigInt(at.leafIndex), siblings: at.siblings }, tx };
 }
 const orderFor = (holder, id = itemId) => ({ chainId: 56, gate: gate.address, itemId: id, holder, salt: random32() });
 /** The contract's answer, which the JavaScript check must share as long as the item exists and AnomaPay runs. */
@@ -81,9 +83,9 @@ async function status(id, holder, receipt) {
     const known = await read('isCommitmentTreeRootHistorical', [root]);
     const used = await gate.read.used([commitment]);
     const mine = note.checkReceipt({ ...input, isRoot: () => known, isUsed: () => used });
-    assert.deepEqual([mine.status, mine.commitment], [Status[code], commitment], 'JavaScript and Solidity disagree');
+    assert.deepEqual([mine.status, mine.commitment], [STATUS[code], commitment], 'JavaScript and Solidity disagree');
   }
-  return Status[code];
+  return STATUS[code];
 }
 
 /** The router names an emergency stop, which names the real verifier. */
@@ -106,7 +108,7 @@ before(async () => {
   viem = connection.viem;
   pub = await viem.getPublicClient();
   [buyer, seller, fresh, relayer] = await viem.getWalletClients();
-  const rpc = await viem.getTestClient();
+  rpc = await viem.getTestClient();
   await rpc.mine({ blocks: 1 });
   selector = await read('RISC_ZERO_VERIFIER_SELECTOR');
   kinds = await read('EMPTY_KIND_TREE_ROOT');
@@ -120,7 +122,9 @@ before(async () => {
   await gate.write.list([USDT, PRICE, shop.valueRef, shop.nkCommitment], { account: seller.account });
   itemId = 0n;
   run.forkBlock = String(await pub.getBlockNumber());
-  run.edge = { count: Number(await read('commitmentCount')), left: await read('commitmentTreeLeftSiblings') };
+  start = await edge();
+  run.edge = { count: start.base, left: start.left };
+  run.gateCode = await pub.getCode({ address: gate.address });
 });
 
 test('the gate finds the adapter through the forwarder', async () => {
@@ -151,10 +155,17 @@ test('private payment, then a pass for an account that never held the money', as
   const wallet = await deposit(DEPOSIT);
   const holder = fresh.account.address;
   const order = orderFor(holder);
+  // Somebody else's deposit comes in between. Real proofs take long, so that run goes without it.
+  if (!REAL_PROOFS) await deposit(DEPOSIT / 2n);
   const pool = await pub.readContract({ address: USDT, abi: erc20Abi, functionName: 'balanceOf', args: [FORWARDER] });
-  const p = await pay(wallet, order);
+  const p = await pay(wallet.mine, order);
   assert.equal(await pub.readContract({ address: USDT, abi: erc20Abi, functionName: 'balanceOf', args: [FORWARDER] }), pool, 'no token moves in a private payment');
   assert.ok(!p.tx.logs.some((l) => l.address.toLowerCase() === USDT.toLowerCase()));
+
+  const payment = await pub.getTransaction({ hash: p.tx.transactionHash });
+  assert.equal(payment.from, relayer.account.address.toLowerCase(), 'a relayer sends the payment');
+  assert.ok(!payment.input.toLowerCase().includes(buyer.account.address.slice(2).toLowerCase()), 'the payment does not name the paying wallet');
+  if (!REAL_PROOFS) assert.notEqual(p.spentFrom, wallet.root, 'the payment does not point at the deposit');
 
   assert.equal(await status(itemId, holder, p.receipt), 'Valid');
   assert.equal(await status(itemId, buyer.account.address, p.receipt), 'NotInPool', 'another holder');
@@ -175,39 +186,61 @@ test('private payment, then a pass for an account that never held the money', as
   // The money really is the shop's: it can spend the note, here straight out to its own account.
   const nf = note.nullifier(p.paid, shop.nullifierKey);
   const out = { ...token(PRICE, shop), isEphemeral: true, valueRef: accountRef(seller.account.address), nonce: note.createdNonce(0, [nf]) };
-  await execute([spent(p.paid, shop, p.tree), withdrawn(out, seller.account.address)]);
+  await execute([spent(p.paid, shop, tree()), withdrawn(out, seller.account.address)]);
   assert.equal(await pub.readContract({ address: USDT, abi: erc20Abi, functionName: 'balanceOf', args: [seller.account.address] }), PRICE);
 
   Object.assign(run, {
     item: { ...(await gate.read.item([itemId])), price: String(PRICE) }, order: { ...order, itemId: '0' },
-    receipt: { ...p.receipt, leafIndex: String(p.receipt.leafIndex) }, commitment: note.commitment(p.paid), root: p.tree.root(), logicRef,
-    gas: { deposit: String(wallet.receipt.gasUsed), payment: String(p.tx.gasUsed), claim: String(claim.gasUsed) },
+    receipt: { ...p.receipt, leafIndex: String(p.receipt.leafIndex) }, commitment: note.commitment(p.paid), root: p.root, logicRef,
+    gas: { deposit: String(wallet.tx.gasUsed), payment: String(p.tx.gasUsed), claim: String(claim.gasUsed) },
     payer: buyer.account.address, forwarder: FORWARDER, adapter: ADAPTER, proof: PROOF,
   });
   if (process.env.RECORD) writeFileSync(REAL_PROOFS ? 'evidence/real-proof-run.json' : 'evidence/fork-run.json', JSON.stringify(run, null, 2) + '\n');
 });
 
-test('payments that must not open the gate', { skip: Boolean(process.env.PROVER) }, async () => {
+test('payments that must not open the gate', { skip: REAL_PROOFS }, async () => {
   const holder = fresh.account.address;
-  for (const [name, change] of Object.entries({
-    'too little': { quantity: PRICE - 1n },
-    'to somebody else': { valueRef: buyerKeys.valueRef, nkCommitment: buyerKeys.nkCommitment },
-    'to keys the shop cannot spend with': { nkCommitment: buyerKeys.nkCommitment },
-    'a withdrawal to oneself dressed up as a payment': { isEphemeral: true },
-    'without the order in the seed': { randSeed: random32() },
-  })) {
-    const wallet = await deposit(DEPOSIT / 2n);
-    const p = await pay(wallet, orderFor(holder), change);
+  const [toBuyer, toAccount] = [{ valueRef: buyerKeys.valueRef, nkCommitment: buyerKeys.nkCommitment }, { valueRef: accountRef(buyer.account.address) }];
+  for (const [name, change, owner] of [
+    ['too little', { quantity: PRICE - 1n }],
+    ['to somebody else', toBuyer, buyerKeys],
+    ['to keys the shop cannot spend with', { nkCommitment: buyerKeys.nkCommitment }],
+    ['a withdrawal to oneself', { isEphemeral: true, ...toAccount }],
+    ['without the order in the seed', { randSeed: random32() }],
+  ]) {
+    const { mine } = await deposit(DEPOSIT / 2n);
+    const p = await pay(mine, orderFor(holder), change, owner);
     assert.equal(await status(itemId, holder, p.receipt), 'NotInPool', name);
   }
+  // A withdrawal that carries the shop's keys. AnomaPay's circuit refuses it; without the circuit, the gate does.
+  const { mine } = await deposit(DEPOSIT / 2n);
+  const dressedUp = pay(mine, orderFor(holder), { isEphemeral: true });
+  if (CIRCUITS) await assert.rejects(dressedUp, /the prover stopped/);
+  else assert.equal(await status(itemId, holder, (await dressedUp).receipt), 'NotInPool');
+});
+
+test('the page runs this contract: same code, same answers through state overrides', { skip: REAL_PROOFS }, async () => {
+  const saved = JSON.parse(readFileSync('evidence/fork-run.json', 'utf8'));
+  if (!process.env.RECORD) assert.equal(saved.gateCode, run.gateCode, 'record the run again: RECORD=1 npm run test:fork');
+  const order = { ...orderFor(random32().slice(0, 42)), gate: '0x' + '7a'.repeat(20) };
+  const item = await gate.read.item([itemId]);
+  const paid = note.orderNote({ logicRef, forwarder: FORWARDER, item, order, nonce: random32() });
+  const pretended = new note.TreeEdge(start.base, start.left, [...leaves, note.commitment(paid)]);
+  const receipt = { salt: order.salt, nonce: paid.nonce, ...pretended.path(note.commitment(paid)) };
+  const ask = async (extra) => readAnswer(await pub.request({
+    method: 'eth_call', params: gateCall({ gate: order.gate, code: run.gateCode, item, order, receipt, root: pretended.root(), ...extra }),
+  }));
+  assert.deepEqual(await ask(), { status: 'Valid', commitment: note.commitment(paid) });
+  assert.equal((await ask({ root: undefined })).status, 'NotInPool');
+  assert.equal((await ask({ order: { ...order, holder: fresh.account.address } })).status, 'NotInPool');
+  assert.equal((await ask({ used: note.commitment(paid) })).status, 'AlreadyUsed');
 });
 
 test('the gate stays shut while AnomaPay is paused', { skip: REAL_PROOFS }, async () => {
-  const wallet = await deposit(DEPOSIT / 2n);
-  const p = await pay(wallet, orderFor(fresh.account.address));
+  const { mine } = await deposit(DEPOSIT / 2n);
+  const p = await pay(mine, orderFor(fresh.account.address));
   assert.equal(await status(itemId, fresh.account.address, p.receipt), 'Valid');
   const owner = await read('owner');
-  const rpc = await viem.getTestClient();
   await rpc.impersonateAccount({ address: owner });
   await rpc.setBalance({ address: owner, value: parseEther('1') });
   await (await viem.getWalletClient(owner)).writeContract({ address: ADAPTER, abi: adapterAbi, functionName: 'pause' });

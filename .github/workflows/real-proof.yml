@@ -1,6 +1,6 @@
 # Buys an item on a local fork of BNB Smart Chain with real zero-knowledge proofs. Nothing in AnomaPay is replaced.
 # RISC Zero can wrap a proof into Groth16 only on x86-64 with Docker, which is what this runner has.
-# `constraints` is quick and stands alone: it runs AnomaPay's circuits on the same purchase without making a proof.
+# The `circuits` job of test.yml checks the same purchase against the circuits without a proof, in minutes.
 name: real proof
 on:
   workflow_dispatch:
@@ -11,22 +11,16 @@ env:
   BSC_RPC: https://bsc.api.pocket.network
   PROVER: ${{ github.workspace }}/prover/target/release/tallygate-prover
 jobs:
-  constraints:
+  build:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
-        with: { node-version: 24, cache: npm }
-      - run: npm ci
-      - run: npx hardhat build
-      - run: cargo build --release --locked --manifest-path prover/Cargo.toml
+      - run: cargo build --release --locked --features prove --manifest-path prover/Cargo.toml
       - uses: actions/upload-artifact@v4
         with: { name: prover, path: prover/target/release/tallygate-prover, if-no-files-found: error }
-      - name: Check every circuit constraint without a proof
-        run: PROVER_MODE=check node --test --test-timeout=900000 test/fork.test.mjs
   prove:
-    needs: constraints
+    needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 355
     steps:

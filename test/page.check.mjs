@@ -64,11 +64,19 @@ try {
     await pause(900);
     assert.equal(await js("document.getElementById('verdict').textContent"), 'Gate open');
     assert.ok(await inView('verdict'), `${width}: the answer is on the screen`);
+    const node = async (status) => {
+      for (let i = 0; i < 100 && (await js("document.getElementById('node').textContent")).startsWith('Asking'); i++) await pause(250);
+      const said = await js("document.getElementById('node').textContent");
+      if (said.startsWith('No BNB Chain node') && !process.env.NODE_MUST_ANSWER) return console.log(`${width}: ${said}`);
+      assert.ok(said.endsWith(`Its answer: ${status}.`), said);
+    };
+    await node('Valid');
     await shot(`${width}-open.png`);
     for (const [name, answer] of Object.entries({ wallet: 'no such payment', price: 'no such payment', self: 'no such payment', withdraw: 'no such payment', twice: 'already used', valid: 'Gate open' })) {
       await js(`document.querySelector('[data-try=${name}]').click()`);
       assert.match(await js("document.getElementById('verdict').textContent"), new RegExp(answer), name);
-      if (name === 'wallet') { await pause(600); await shot(`${width}-shut.png`); }
+      await node({ 'Gate open': 'Valid', 'already used': 'AlreadyUsed' }[answer] ?? 'NotInPool');
+      if (name === 'wallet') { await shot(`${width}-shut.png`); }
     }
     assert.match(await js("document.getElementById('proof').textContent"), /checked the receipt of that run again/);
     await js("document.getElementById('details').open = true");
