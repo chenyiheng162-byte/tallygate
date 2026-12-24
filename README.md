@@ -52,7 +52,7 @@ A shop that delivers off chain can call `check` with `eth_call`. Then the receip
 | `npm run test:circuits` | The fork test again, with every transaction first run through AnomaPay's published compliance and token circuits (2.1.0). They accept the payment with our seed, and refuse a withdrawal that carries the shop's keys | The circuits run as plain Rust code, without making a proof. The verifier still accepts any proof |
 | `real proof` workflow | The purchase with Groth16 proofs and nothing replaced | **Not run yet.** The prover code passes `cargo check`; no proof has been made |
 
-In the fork test a relayer sends the private payment, and somebody else's deposit comes between the buyer's deposit and the payment. The recorded run is in `evidence/fork-run.json`: 279,248 gas for the deposit, 223,873 for the private payment and 141,368 for the claim. The first two would cost more with a real proof.
+In the fork test a relayer sends the private payment, and a second deposit, made from the same test account, comes between the buyer's deposit and the payment, so the payment does not spend from the root of the first one. The recorded run is in `evidence/fork-run.json`: 279,248 gas for the deposit, 223,873 for the private payment and 141,368 for the claim. The first two would cost more with a real proof.
 
 The fork test also compares AnomaPay's deployed RISC Zero verifier with the version `prover/Cargo.lock` pins: version, selector and control roots agree, so it should accept proofs from this prover. No such proof has been made yet.
 

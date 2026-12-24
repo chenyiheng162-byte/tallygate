@@ -155,7 +155,7 @@ test('private payment, then a pass for an account that never held the money', as
   const wallet = await deposit(DEPOSIT);
   const holder = fresh.account.address;
   const order = orderFor(holder);
-  // Somebody else's deposit comes in between. Real proofs take long, so that run goes without it.
+  // Another deposit comes in between. Real proofs take long, so that run goes without it.
   if (!REAL_PROOFS) await deposit(DEPOSIT / 2n);
   const pool = await pub.readContract({ address: USDT, abi: erc20Abi, functionName: 'balanceOf', args: [FORWARDER] });
   const p = await pay(wallet.mine, order);
@@ -236,13 +236,22 @@ test('the page runs this contract: same code, same answers through state overrid
   assert.equal((await ask({ used: note.commitment(paid) })).status, 'AlreadyUsed');
 });
 
-test('the gate stays shut while AnomaPay is paused', { skip: REAL_PROOFS }, async () => {
+test('the gate stays shut while AnomaPay is paused or its token logic is denied', { skip: REAL_PROOFS }, async () => {
   const { mine } = await deposit(DEPOSIT / 2n);
   const p = await pay(mine, orderFor(fresh.account.address));
   assert.equal(await status(itemId, fresh.account.address, p.receipt), 'Valid');
   const owner = await read('owner');
   await rpc.impersonateAccount({ address: owner });
   await rpc.setBalance({ address: owner, value: parseEther('1') });
-  await (await viem.getWalletClient(owner)).writeContract({ address: ADAPTER, abi: adapterAbi, functionName: 'pause' });
+  const admin = await viem.getWalletClient(owner);
+  // A denial cannot be taken back, so each side is tried on a snapshot.
+  for (const consumed of [false, true]) {
+    const before = await rpc.snapshot();
+    await admin.writeContract({ address: ADAPTER, abi: adapterAbi, functionName: 'denyLogicRefs', args: [[{ logicRef, consumed }]] });
+    const [code] = await gate.read.check([itemId, fresh.account.address, p.receipt]);
+    assert.equal(STATUS[code], 'LogicDenied');
+    await rpc.revert({ id: before });
+  }
+  await admin.writeContract({ address: ADAPTER, abi: adapterAbi, functionName: 'pause' });
   assert.equal(await status(itemId, fresh.account.address, p.receipt), 'AnomaPayPaused');
 });

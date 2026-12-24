@@ -19,6 +19,7 @@ export const adapterAbi = [
   fn('paused', [], ['bool']),
   fn('owner', [], ['address']),
   fn('pause', [], [], 'nonpayable'),
+  fn('denyLogicRefs', [{ type: 'tuple[]', components: [{ name: 'logicRef', type: 'bytes32' }, { name: 'consumed', type: 'bool' }] }], [], 'nonpayable'),
   fn('RISC_ZERO_VERIFIER_ROUTER', [], ['address']),
   fn('RISC_ZERO_VERIFIER_SELECTOR', [], ['bytes4']),
   fn('EMPTY_KIND_TREE_ROOT', [], ['bytes32']),
