@@ -60,7 +60,7 @@ A shop that delivers off chain can call `check` with `eth_call`. Then the receip
 | `npm run test:fork` | On a local fork of BNB Smart Chain: AnomaPay's deployed adapter, tree, nullifier set, balance check and ERC-20 forwarder, plus Permit2 and USDT. Deposit, private payment, claim, withdrawal by the shop, and the attempts above. Before the replacement, the deployed verifier refuses an empty proof | The RISC Zero verifier accepts any proof |
 | `npm run test:page` | The page in headless Chrome at two widths. For every button a public BNB Chain node runs the compiled contract against AnomaPay's live contracts | The payment: `eth_call` state overrides place the contract, the item and the root of the pretended payment, for that one read |
 | `npm run test:circuits` | The fork test again, with every transaction first run through AnomaPay's published compliance and token circuits (2.1.0). They accept the payment with our seed, and refuse a withdrawal that carries the shop's keys | The circuits run as plain Rust code, without making a proof. The verifier still accepts any proof |
-| `real proof` workflow | The purchase with Groth16 proofs and nothing replaced | **Not run yet**; no proof has been made. Its other parts ran on a Mac: AnomaPay's guest programs executed all four transactions in RISC Zero's zkVM without a proof (2.0 to 3.4 million cycles each), and the replay stopped at the deployed verifier when we gave it stubs instead of proofs |
+| `real proof` workflow | The purchase with Groth16 proofs and nothing replaced | **Not run yet**; no proof has been made. Its rehearsal ran on a Mac: AnomaPay's guest programs executed all four transactions in RISC Zero's zkVM without a proof (2.0 to 3.4 million cycles each), and in the replay AnomaPay's deployed adapter asked its verifier for exactly the program and the journal hash that these runs state. The deployed verifier refuses such a run without its proof |
 
 In the fork test a relayer sends the private payment, and a second deposit, made from the same test account, comes between the buyer's deposit and the payment, so the payment does not spend from the root of the first one. The recorded run is in `evidence/fork-run.json`: 279,248 gas for the deposit, 223,873 for the private payment and 141,368 for the claim. The first two would cost more with a real proof.
 
@@ -84,7 +84,7 @@ npm run web && CHROME=/path/to/chrome npm run test:page
 
 ### With real proofs
 
-Making a Groth16 proof needs x86-64 Linux with Docker, so `.github/workflows/real-proof.yml` does it on GitHub's free runners: one run writes down the four transactions, four runners prove one each, and a last run repeats the purchase on the same block against the deployed verifier. Checking those proofs needs neither: unpack the artifact `real-proof-run` into `evidence/real-proof` and run `npm run test:proofs` on any machine. The keys in it are made up for the test.
+Making a Groth16 proof needs x86-64 Linux with Docker, so `.github/workflows/real-proof.yml` does it on GitHub's free runners: one run writes down the four transactions and rehearses them without proofs, four runners prove one each, and a last run repeats the purchase on the same block against the deployed verifier. Checking those proofs needs neither: unpack the artifact `real-proof-run` into `evidence/real-proof` and run `npm run test:proofs` on any machine. The keys in it are made up for the test.
 
 ## AnomaPay's contracts on BNB Smart Chain
 

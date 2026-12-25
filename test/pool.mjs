@@ -2,7 +2,8 @@
 // proof. By default the zero-knowledge proof is empty and contracts/test/AcceptAnyProof.sol lets it through.
 // PROVER=<path of the built tallygate-prover> also runs the rules of the real circuits on every transaction.
 // PLAN=<directory> writes down what the prover needs to prove each transaction, without the chain.
-// PROOFS=<directory> uses the proofs made from such a plan, so nothing is replaced.
+// PROOFS=<directory> uses the proofs made from such a plan, so nothing is replaced (or, with REHEARSE=1, the output of
+// `tallygate-prover dry`).
 import { secp256k1 } from '@noble/curves/secp256k1.js';
 import { encodeAbiParameters, concat, keccak256, toHex } from 'viem';
 import { createHash, randomBytes } from 'node:crypto';

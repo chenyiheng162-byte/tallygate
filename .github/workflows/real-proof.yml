@@ -1,7 +1,8 @@
 # Buys an item on a local fork of BNB Smart Chain with real zero-knowledge proofs. Nothing in AnomaPay is replaced.
 #
 #   build   the prover
-#   plan    runs the purchase once without proofs and writes down each of its four transactions
+#   plan    runs the purchase once without proofs and writes down each of its four transactions. Then a rehearsal: the
+#           same programs without a proof, and AnomaPay's contracts must ask for exactly what the proofs will state
 #   prove   one runner per transaction makes its proof. No node is needed here
 #   replay  the same purchase again on the same block, now against AnomaPay's deployed verifier
 #
@@ -11,6 +12,10 @@
 name: real proof
 on:
   workflow_dispatch:
+    inputs:
+      segment_po2:
+        description: Cycles per segment, as a power of two. 18 halves the memory if a proof runs out of it
+        default: '19'
 permissions:
   contents: read
 env:
@@ -24,10 +29,12 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v5
+      # The generated C++ files are up to 7 MB each and compile four at a time.
+      - run: sudo fallocate -l 16G /tally.swap && sudo chmod 600 /tally.swap && sudo mkswap /tally.swap && sudo swapon /tally.swap
       - run: rustup toolchain install "$RUST" --profile minimal
       - run: cargo "+$RUST" build --release --locked --features prove --manifest-path prover/Cargo.toml
         env: { CARGO_NET_RETRY: 10 }
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with: { name: prover, path: prover/target/release/tallygate-prover, if-no-files-found: error, overwrite: true }
 
   plan:
@@ -40,17 +47,19 @@ jobs:
         with: { node-version: 24, cache: npm }
       - run: npm ci
       - run: npx hardhat build
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with: { name: prover, path: bin }
       - run: chmod +x "$PROVER"
       - name: Run the purchase and write the plan
         run: PLAN=plan node --test --test-timeout=600000 test/fork.test.mjs
-      # Runs the same guest programs as the proof. Shows how much there is to prove, and stops here if one refuses.
-      - name: Run AnomaPay's programs without a proof
+      # Everything but the proof itself. A mistake in the purchase, the prover or the contracts' versions shows here.
+      - name: Rehearse with what the proofs will state
         run: |
-          for n in 1 2 3 4; do echo "transaction $n"; "$PROVER" dry < "plan/$n.job.json" > /dev/null; done
+          cp -r plan rehearsal
+          for n in 1 2 3 4; do echo "transaction $n"; "$PROVER" dry < "plan/$n.job.json" > "rehearsal/$n.proof.json"; done
+          PROOFS=rehearsal REHEARSE=1 node --test --test-timeout=600000 test/fork.test.mjs
       - run: cp -r cache/edr-fork-cache/rpc_cache plan/rpc_cache
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with: { name: plan, path: plan, if-no-files-found: error, overwrite: true }
 
   prove:
@@ -67,6 +76,7 @@ jobs:
       IMAGE_TAG: v2026-12-01.1
       IMAGE_DIGEST: sha256:400f9671d1d89daeb1f6e9c4f5694cb7ac4b89e8d0e13945375dca0083815ac7
       RISC0_WORK_DIR: /tmp/groth16
+      SEGMENT_PO2: ${{ inputs.segment_po2 }}
     steps:
       - name: Make room, add swap
         run: |
@@ -79,9 +89,9 @@ jobs:
           for i in 1 2 3; do docker pull -q "$IMAGE@$IMAGE_DIGEST" && break; sleep 30; done
           docker tag "$IMAGE@$IMAGE_DIGEST" "$IMAGE:$IMAGE_TAG"
           mkdir -p "$RISC0_WORK_DIR"
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with: { name: prover, path: bin }
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with: { name: plan, path: plan }
       - name: Prove transaction ${{ matrix.n }}
         run: |
@@ -97,7 +107,7 @@ jobs:
         run: |
           free -h; df -h /; sudo dmesg | grep -i 'out of memory' || true
           [ ! -f "$RISC0_WORK_DIR/input.json" ] || docker run --rm -v "$RISC0_WORK_DIR:/mnt" "$IMAGE:$IMAGE_TAG"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with: { name: 'proof-${{ matrix.n }}', path: '${{ matrix.n }}.proof.json', if-no-files-found: error, overwrite: true }
 
   replay:
@@ -109,11 +119,11 @@ jobs:
       - uses: actions/setup-node@v5
         with: { node-version: 24, cache: npm }
       - run: npm ci
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with: { name: plan, path: evidence/real-proof }
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with: { pattern: proof-*, path: evidence/real-proof, merge-multiple: true }
       - name: Deposit, pay, claim and withdraw with real proofs
         run: RECORD=1 npm run test:proofs
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with: { name: real-proof-run, path: evidence/real-proof, if-no-files-found: error, overwrite: true }

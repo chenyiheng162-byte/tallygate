@@ -2,7 +2,8 @@
 // PROVER=<path> also runs AnomaPay's circuits, without a proof, on every transaction.
 // REAL: protocol adapter, commitment tree, nullifier set, delta check, ERC-20 forwarder, Permit2 and USDT, all from the
 // forked chain. SIMULATED by default: the RISC Zero verifier is replaced (AcceptAnyProof). With PROOFS=<directory>
-// nothing is replaced and every transaction carries a real Groth16 proof that `real-proof.yml` made.
+// nothing is replaced and every transaction carries a real Groth16 proof that `real-proof.yml` made. REHEARSE=1 with it
+// takes the output of `tallygate-prover dry` instead, and RehearsalVerifier in place of the real one.
 import { test, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { cpSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
@@ -15,7 +16,8 @@ import { PLAN, PROOFS, actionTreeRoot, deposited, person, plan, random32, receiv
 
 const PRICE = parseEther('5');
 const DEPOSIT = parseEther('20');
-const REAL_PROOFS = Boolean(PROOFS);
+const REHEARSE = Boolean(PROOFS && process.env.REHEARSE);
+const REAL_PROOFS = Boolean(PROOFS) && !REHEARSE;
 // Only the purchase itself is proved. The attacks need the replaced verifier.
 const ONLY_PURCHASE = Boolean(PLAN || PROOFS);
 const CIRCUITS = Boolean(process.env.PROVER);
@@ -32,7 +34,7 @@ const edge = async () => new note.TreeEdge(Number(await read('commitmentCount'))
 const tree = () => new note.TreeEdge(start.base, start.left, [...leaves]);
 async function execute(resources, sender = relayer) {
   const tx = await transaction(resources, selector, kinds);
-  if (REAL_PROOFS) {
+  if (PROOFS) {
     const flip = (hex, at) => hex.slice(0, at) + (hex[at] === '0' ? '1' : '0') + hex.slice(at + 1);
     await assert.rejects(pub.simulateContract({
       address: ADAPTER, abi: adapterAbi, functionName: 'execute', args: [{ ...tx, aggregationProof: flip(tx.aggregationProof, 100) }], account: sender.account,
@@ -107,7 +109,7 @@ async function replaceVerifier(rpc, verifier) {
   // From an account of its own: otherwise the gate would get another address in a run with real proofs, and those
   // proofs name the gate.
   const other = (await viem.getWalletClients())[4];
-  const stub = await viem.deployContract('AcceptAnyProof', [], { client: { wallet: other } });
+  const stub = await viem.deployContract(REHEARSE ? 'RehearsalVerifier' : 'AcceptAnyProof', [], { client: { wallet: other } });
   await rpc.setCode({ address: verifier, bytecode: await pub.getCode({ address: stub.address }) });
 }
 
