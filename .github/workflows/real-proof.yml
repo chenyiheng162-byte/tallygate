@@ -29,15 +29,24 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v5
+      # The build is long. A second run of this workflow, say with smaller segments, takes the finished prover from here.
+      - uses: actions/cache@v5
+        id: built
+        with:
+          path: prover/target/release/tallygate-prover
+          key: prover-${{ env.RUST }}-${{ hashFiles('prover/Cargo.toml', 'prover/Cargo.lock', 'prover/src/**') }}
       # The generated C++ files are up to 7 MB each and compile four at a time, so add swap. Some of these runners start
       # with less than 20 GB of free disk: the tools that nothing here uses go first.
       - name: Make room, add swap
+        if: steps.built.outputs.cache-hit != 'true'
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
           sudo fallocate -l 16G /tally.swap && sudo chmod 600 /tally.swap && sudo mkswap /tally.swap && sudo swapon /tally.swap
           nproc && df -h / && free -h
-      - run: rustup toolchain install "$RUST" --profile minimal
-      - run: cargo "+$RUST" build --release --locked --features prove --manifest-path prover/Cargo.toml
+      - if: steps.built.outputs.cache-hit != 'true'
+        run: rustup toolchain install "$RUST" --profile minimal
+      - if: steps.built.outputs.cache-hit != 'true'
+        run: cargo "+$RUST" build --release --locked --features prove --manifest-path prover/Cargo.toml
         env: { CARGO_NET_RETRY: 10 }
       - uses: actions/upload-artifact@v7
         with: { name: prover, path: prover/target/release/tallygate-prover, if-no-files-found: error, overwrite: true }
