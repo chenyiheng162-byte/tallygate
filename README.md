@@ -84,7 +84,7 @@ npm run web && CHROME=/path/to/chrome npm run test:page
 
 ### With real proofs
 
-Making a Groth16 proof needs x86-64 Linux with Docker, so `.github/workflows/real-proof.yml` does it on GitHub's free runners: one run writes down the four transactions and rehearses them without proofs, four runners prove one each, and a last run repeats the purchase on the same block against the deployed verifier. Checking those proofs needs neither: unpack the artifact `real-proof-run` into `evidence/real-proof` and run `npm run test:proofs` on any machine. The keys in it are made up for the test.
+Making a Groth16 proof needs x86-64 Linux with Docker, so `.github/workflows/real-proof.yml` does it on GitHub's free runners: one run writes down the four transactions and rehearses them without proofs, four runners prove one each, and a last run repeats the purchase on the same block against the deployed verifier. Checking those proofs needs neither: unpack the artifact `real-proof-run` into `evidence/real-proof` and run `npm run test:proofs` on any machine. Leave `BSC_RPC` unset for that: the state of the forked block is saved with the proofs under the default node's address, and the node only has to say which chain it is on and its newest block. The keys in it are made up for the test.
 
 ## AnomaPay's contracts on BNB Smart Chain
 
