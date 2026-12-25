@@ -29,8 +29,13 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v5
-      # The generated C++ files are up to 7 MB each and compile four at a time.
-      - run: sudo fallocate -l 16G /tally.swap && sudo chmod 600 /tally.swap && sudo mkswap /tally.swap && sudo swapon /tally.swap
+      # The generated C++ files are up to 7 MB each and compile four at a time, so add swap. Some of these runners start
+      # with less than 20 GB of free disk: the tools that nothing here uses go first.
+      - name: Make room, add swap
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          sudo fallocate -l 16G /tally.swap && sudo chmod 600 /tally.swap && sudo mkswap /tally.swap && sudo swapon /tally.swap
+          nproc && df -h / && free -h
       - run: rustup toolchain install "$RUST" --profile minimal
       - run: cargo "+$RUST" build --release --locked --features prove --manifest-path prover/Cargo.toml
         env: { CARGO_NET_RETRY: 10 }
@@ -80,7 +85,7 @@ jobs:
     steps:
       - name: Make room, add swap
         run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
           sudo fallocate -l 16G /tally.swap && sudo chmod 600 /tally.swap && sudo mkswap /tally.swap && sudo swapon /tally.swap
           nproc && df -h / && free -h
       # Fetched first, so that a failure shows before hours of work.
