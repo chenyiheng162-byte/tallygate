@@ -2,7 +2,13 @@
 
 A contract that gives a pass for a private [AnomaPay](https://anomapay.app) payment on BNB Chain.
 
-A shop lists an item. A buyer pays the shop inside AnomaPay's shielded pool, then opens the gate with any wallet. The contract checks that the shop got the right amount. As long as a relayer sends the payment, the chain does not show which wallet paid.
+**Try it, no wallet needed: https://chenyiheng162-byte.github.io/tallygate/** Type the address that should get the pass and press "Pay privately": the gate opens. Then press "Steal it for another wallet": it stays shut. Both answers come from a public BNB Chain node that runs this contract against AnomaPay's live contracts.
+
+![The page after a pretended payment: both halves of the stick fit and the gate is open](docs/page.png)
+
+**Who it is for.** Anybody who sells access for USDT: tickets, memberships, downloads. With a normal transfer the buyer's wallet is public, and so are its balance and its other payments. AnomaPay hides which wallet paid, but then a contract cannot tell that anybody paid. Tallygate closes that gap: the shop lists an item, the buyer pays the shop inside AnomaPay's shielded pool, and any wallet the buyer names gets the pass. As long as a relayer sends the payment, the chain does not show which wallet paid.
+
+**How far it is.** A prototype. A whole purchase ran on a local fork of BNB Chain against AnomaPay's deployed contracts, with one part replaced: the check of the zero-knowledge proof. On the page the payment is pretended. Not deployed, no real money, no audit, and the workflow for real proofs has not run yet. [What ran](#what-ran) lists what is real and what is replaced.
 
 The name comes from the tally stick, an old receipt: notch a stick, split it, and only the two true halves fit.
 
@@ -58,7 +64,7 @@ A shop that delivers off chain can call `check` with `eth_call`. Then the receip
 | --- | --- | --- |
 | `npm test` | Seeds, commitments, nullifiers and Pay Address keys give the same values as AnomaPay's SDK 2.0.1 | |
 | `npm run test:fork` | On a local fork of BNB Smart Chain: AnomaPay's deployed adapter, tree, nullifier set, balance check and ERC-20 forwarder, plus Permit2 and USDT. Deposit, private payment, claim, withdrawal by the shop, and the attempts above. Before the replacement, the deployed verifier refuses an empty proof | The RISC Zero verifier accepts any proof |
-| `npm run test:page` | The page in headless Chrome at two widths. For every button a public BNB Chain node runs the compiled contract against AnomaPay's live contracts | The payment: `eth_call` state overrides place the contract, the item and the root of the pretended payment, for that one read |
+| `npm run test:page` | The page in headless Chrome at two widths. A wrong address is refused. For every button a public BNB Chain node runs the compiled contract against AnomaPay's live contracts | The payment: `eth_call` state overrides place the contract, the item and the root of the pretended payment, for that one read |
 | `npm run test:circuits` | The fork test again, with every transaction first run through AnomaPay's published compliance and token circuits (2.1.0). They accept the payment with our seed, and refuse a withdrawal that carries the shop's keys | The circuits run as plain Rust code, without making a proof. The verifier still accepts any proof |
 | `real proof` workflow | The purchase with Groth16 proofs and nothing replaced | **Not run yet**; no proof has been made. Its rehearsal ran on a Mac: AnomaPay's guest programs executed all four transactions in RISC Zero's zkVM without a proof (2.0 to 3.4 million cycles each), and in the replay AnomaPay's deployed adapter asked its verifier for exactly the program and the journal hash that these runs state. The deployed verifier refuses such a run without its proof |
 

@@ -1,4 +1,4 @@
-// Opens the built page in headless Chrome, buys, tries every way to cheat, and checks both screen widths.
+// Opens the built page in headless Chrome, buys for an address of its own, tries every way to cheat, and checks both screen widths.
 // CHROME=<path> SHOTS=<directory for screenshots, optional> node test/page.check.mjs
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -52,7 +52,7 @@ try {
   await page('Runtime.enable');
   await page('Page.enable');
 
-  for (const [width, height] of [[375, 812], [1280, 800]]) {
+  for (const [width, height] of [[390, 844], [1280, 800]]) {
     await page('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width < 700 });
     await page('Page.navigate', { url });
     for (let i = 0; i < 100 && !(await js("document.getElementById('livetext')?.textContent.match(/same as the contract|did not answer/) ? 1 : 0")); i++) await pause(250);
@@ -60,10 +60,16 @@ try {
     const inView = (what) => js(`(() => { const r = document.getElementById('${what}').getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; })()`);
     assert.ok(await inView('pay'), `${width}: the main button is on the first screen`);
     await shot(`${width}-start.png`);
-    await js("document.getElementById('pay').click()");
+    // A wrong address stops the payment. Then an address of our own, in mixed case, gets the pass.
+    const mine = '0x52908400098527886E0F7030069857D2E4169EE7';
+    await js("document.getElementById('holder').value = '0x12'; document.getElementById('pay').click()");
+    assert.equal(await js("document.getElementById('cheats').hidden"), true, 'a wrong address must not pay');
+    await js(`document.getElementById('holder').value = '${mine}'; document.getElementById('holder').blur(); document.getElementById('pay').click()`);
     await pause(900);
     assert.equal(await js("document.getElementById('verdict').textContent"), 'Gate open');
     assert.ok(await inView('verdict'), `${width}: the answer is on the screen`);
+    assert.match(await js("document.getElementById('why').textContent"), /The pass goes to 0x529084…169ee7\./);
+    assert.match(await js("document.getElementById('numbers').textContent"), new RegExp(mine.toLowerCase()));
     const node = async (status) => {
       for (let i = 0; i < 100 && (await js("document.getElementById('node').textContent")).startsWith('Asking'); i++) await pause(250);
       const said = await js("document.getElementById('node').textContent");
@@ -73,11 +79,15 @@ try {
     await node('Valid');
     await shot(`${width}-open.png`);
     for (const [name, answer] of Object.entries({ wallet: 'no such payment', price: 'no such payment', self: 'no such payment', withdraw: 'no such payment', twice: 'already used', valid: 'Gate open' })) {
-      await js(`document.querySelector('[data-try=${name}]').click()`);
+      await js(`{ const b = document.querySelector('[data-try=${name}]'); b.scrollIntoView({ block: 'start', behavior: 'instant' }); b.click(); }`);
+      for (let i = 0; i < 20 && !(await inView('verdict')); i++) await pause(150);
+      assert.ok(await inView('verdict'), `${width}: the answer to ${name} is on the screen`);
       assert.match(await js("document.getElementById('verdict').textContent"), new RegExp(answer), name);
       await node({ 'Gate open': 'Valid', 'already used': 'AlreadyUsed' }[answer] ?? 'NotInPool');
       if (name === 'wallet') { await shot(`${width}-shut.png`); }
     }
+    await js("document.getElementById('seen').scrollIntoView({ block: 'center', behavior: 'instant' })");
+    await shot(`${width}-seen.png`);
     assert.match(await js("document.getElementById('proof').textContent"), /checked the receipt of that run again/);
     await js("document.getElementById('details').open = true");
     assert.ok((await js('document.documentElement.scrollWidth')) <= width, `${width}: no sideways scrolling`);

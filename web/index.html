@@ -17,7 +17,7 @@
 <main id="top">
   <section class="intro">
     <h1>Pay in private.<br>Open the gate with any wallet.</h1>
-    <p>Tallygate is a contract that gives a pass for an AnomaPay payment. It checks that the shop was paid. When a relayer sends the payment, the chain does not show which wallet paid.</p>
+    <p>Buy a ticket with a normal USDT transfer, and anybody can look up your wallet: what it holds and what else it paid for. AnomaPay hides which wallet paid, but then a ticket contract cannot tell that you did. Tallygate can: it finds your payment in AnomaPay's records and gives the pass to any wallet you name.</p>
   </section>
 
   <section class="desk" aria-label="Try it">
@@ -25,25 +25,40 @@
       <p class="what">Example item</p>
       <h2>Night train, one berth</h2>
       <p class="price">5 USDT</p>
+      <label for="holder">Wallet that gets the pass</label>
+      <input id="holder" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="holderhelp">
+      <p class="small" id="holderhelp" role="status">Made up for you. Or type any address.</p>
       <button id="pay" class="main">Pay privately</button>
-      <p class="small">No wallet, no money. Only the payment is pretended: the contract and AnomaPay's tree are real.</p>
+      <p class="small">No wallet to connect, no money. The payment is pretended and Tallygate is not deployed yet. Its real code runs against AnomaPay's live contracts.</p>
     </div>
     <div class="result">
       <svg id="stick" viewBox="0 -10 640 210" role="img" aria-labelledby="sticktitle"><title id="sticktitle">Two halves of a tally stick</title></svg>
-      <p id="verdict" role="status">Two halves of one stick: your receipt, and AnomaPay's tree on BNB Chain.</p>
-      <p id="why" class="small">Pay to cut yours.</p>
+      <p id="verdict" role="status">When the two halves fit, the gate opens.</p>
+      <p id="why" class="small">The top half is your receipt. The bottom half is AnomaPay's tree of payments on BNB Chain.</p>
       <p id="node" class="small" role="status"></p>
     </div>
     <div class="cheats" id="cheats" hidden>
-      <h3>Now try to cheat</h3>
+      <h3>Now try to cheat. Start with the thief:</h3>
       <div class="row">
-        <button data-try="valid">Honest receipt</button>
         <button data-try="wallet">Steal it for another wallet</button>
         <button data-try="price">Pay 4.99 instead</button>
         <button data-try="self">Pay yourself</button>
         <button data-try="withdraw">Withdraw, call it a payment</button>
         <button data-try="twice">Use it twice</button>
+        <button data-try="valid">Honest receipt again</button>
       </div>
+    </div>
+    <div class="seen" id="seen" hidden>
+      <h3>Who could see what, if this payment were real</h3>
+      <table>
+        <thead><tr><th></th><th>Normal USDT transfer</th><th>AnomaPay and Tallygate</th></tr></thead>
+        <tbody>
+          <tr><th>Wallet that paid</th><td>Public</td><td><b>Not shown</b>, if a relayer sends the payment</td></tr>
+          <tr><th>Wallet with the pass</th><td>The one that paid</td><td>Public: <code id="seenholder"></code></td></tr>
+          <tr><th>Item and price</th><td>Public</td><td>Public once you claim the pass</td></tr>
+          <tr><th>The payment</th><td>From, to and amount</td><td>A number in AnomaPay's tree: <code id="seennote"></code></td></tr>
+        </tbody>
+      </table>
     </div>
     <details id="details" hidden>
       <summary>The numbers behind this check</summary>

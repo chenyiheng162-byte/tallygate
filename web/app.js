@@ -66,8 +66,8 @@ const check = (p, holder = p.order.holder, used = false) => note.checkReceipt({
 });
 
 const attempts = {
-  valid: () => [honest, check(honest), 'The contract rebuilt your note and found it in the tree. Your new wallet gets the pass.'],
-  wallet: () => [honest, check(honest, stranger), 'The seed of the note names your wallet. With another one the contract rebuilds a note that does not exist.'],
+  valid: () => [honest, check(honest), `The pass goes to ${short(honest.order.holder)}. The contract knows that the shop got 5 USDT for this pass. It does not know who paid.`],
+  wallet: () => [honest, check(honest, stranger), `Your receipt is made for ${short(honest.order.holder)}. A thief showed it with ${short(stranger)}. For that wallet the contract finds no payment.`],
   price: () => cheat({ quantity: 499n * 10n ** 16n }, 'The contract puts the listed price into the note it rebuilds. A smaller payment is another note.'),
   self: () => cheat({ valueRef: random(), nkCommitment: random() }, "The contract uses the shop's keys. A note that pays you is another note."),
   withdraw: () => cheat({ isEphemeral: true }, 'A withdrawal leaves a commitment too, marked as such. The contract only accepts money the shop can spend.'),
@@ -139,14 +139,28 @@ function draw(mine, theirs, gap) {
   $('stick').append(half(mine, -1, '#c98b3c', 'Your receipt', 47, '#2b1b06'), half(theirs, 1, '#204b46', "AnomaPay's tree", 156, '#fff'));
 }
 
+const help = $('holderhelp').textContent;
+$('holder').value = random(20);
 $('pay').addEventListener('click', () => {
-  honest = pay(random(20));
-  $('cheats').hidden = $('details').hidden = false;
+  const holder = $('holder').value.trim().toLowerCase();
+  const good = /^0x[0-9a-f]{40}$/.test(holder);
+  $('holder').setAttribute('aria-invalid', String(!good));
+  $('holderhelp').textContent = good ? help : 'An address is 0x and 40 characters, 0-9 and a-f.';
+  if (!good) return $('holder').focus();
+  honest = pay(holder);
+  $('seenholder').textContent = short(holder);
+  $('seennote').textContent = short(honest.leaf);
+  $('cheats').hidden = $('seen').hidden = $('details').hidden = false;
   $('pay').textContent = 'Pay again';
   show('valid');
   $('verdict').scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
 });
-$('cheats').addEventListener('click', (e) => e.target.dataset.try && show(e.target.dataset.try));
+$('cheats').addEventListener('click', (e) => {
+  if (!e.target.dataset.try) return;
+  show(e.target.dataset.try);
+  // On a phone the answer can be above the screen.
+  if ($('stick').getBoundingClientRect().top < 0) $('stick').scrollIntoView({ block: 'start', behavior: 'instant' });
+});
 draw(random(), random(), 14);
 
 // ---- The recorded runs ----
