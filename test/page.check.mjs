@@ -84,6 +84,9 @@ try {
       assert.ok(await inView('verdict'), `${width}: the answer to ${name} is on the screen`);
       assert.match(await js("document.getElementById('verdict').textContent"), new RegExp(answer), name);
       await node({ 'Gate open': 'Valid', 'already used': 'AlreadyUsed' }[answer] ?? 'NotInPool');
+      const label = await js("document.querySelector('#stick text').textContent");
+      assert.equal(label, name === 'twice' ? 'Your receipt, already used' : 'Your receipt');
+      if (name === 'twice') { await pause(500); await shot(`${width}-used.png`); }
       if (name === 'wallet') { await shot(`${width}-shut.png`); }
     }
     await js("document.getElementById('seen').scrollIntoView({ block: 'center', behavior: 'instant' })");

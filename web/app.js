@@ -71,7 +71,7 @@ const attempts = {
   price: () => cheat({ quantity: 499n * 10n ** 16n }, 'The contract puts the listed price into the note it rebuilds. A smaller payment is another note.'),
   self: () => cheat({ valueRef: random(), nkCommitment: random() }, "The contract uses the shop's keys. A note that pays you is another note."),
   withdraw: () => cheat({ isEphemeral: true }, 'A withdrawal leaves a commitment too, marked as such. The contract only accepts money the shop can spend.'),
-  twice: () => [honest, check(honest, undefined, true), 'The contract remembers every note it has accepted.'],
+  twice: () => [honest, check(honest, undefined, true), 'The payment is in the tree, so the halves fit. But the contract remembers every note that has given a pass, and this one has.'],
 };
 function cheat(change, why) {
   const p = pay(honest.order.holder, change);
@@ -87,7 +87,8 @@ function show(name) {
   $('verdict').className = result.status === 'Valid' ? 'good' : 'bad';
   $('why').textContent = why;
   for (const b of document.querySelectorAll('[data-try]')) b.setAttribute('aria-pressed', String(b.dataset.try === name));
-  draw(result.root, p.root, result.status === 'Valid' ? 0 : 26);
+  // A used receipt still fits. It is shut out by the contract's list of used notes, and the label says so.
+  draw(result.root, p.root, result.root === p.root ? 0 : 26, result.status === 'AlreadyUsed' ? 'Your receipt, already used' : undefined);
   const rows = {
     'Pass holder': p.order.holder, 'Secret salt': p.receipt.salt, 'Note the contract rebuilds': result.commitment, 'Note that was paid': p.leaf,
     'Root it leads to': result.root, 'Root of the tree': p.root,
@@ -122,21 +123,21 @@ const cut = (root) => note.bytes(root).subarray(0, 14).reduce((d, b, i) => {
   const x = 44 + i * 40;
   return `${d} L${x} 95 L${x + 10} ${95 + (b / 255 - 0.5) * 54} L${x + 20} 95`;
 }, 'M8 95') + ' L632 95';
-function draw(mine, theirs, gap) {
-  const half = (root, side, fill, label, y, ink) => {
+function draw(mine, theirs, gap, label = 'Your receipt') {
+  const half = (root, side, fill, words, y, ink) => {
     const g = document.createElementNS(NS, 'g');
     const path = document.createElementNS(NS, 'path');
     path.setAttribute('d', `${cut(root)} L632 ${side < 0 ? 28 : 162} Q632 ${side < 0 ? 20 : 170} 624 ${side < 0 ? 20 : 170} L16 ${side < 0 ? 20 : 170} Q8 ${side < 0 ? 20 : 170} 8 ${side < 0 ? 28 : 162} Z`);
     path.setAttribute('fill', fill);
     const text = document.createElementNS(NS, 'text');
     for (const [k, v] of Object.entries({ x: 24, y, fill: ink, 'font-size': 19, 'font-weight': 600 })) text.setAttribute(k, v);
-    text.textContent = label;
+    text.textContent = words;
     g.append(path, text);
     g.style.transform = `translateY(${side * gap}px)`;
     return g;
   };
   $('stick').querySelectorAll('g').forEach((g) => g.remove());
-  $('stick').append(half(mine, -1, '#c98b3c', 'Your receipt', 47, '#2b1b06'), half(theirs, 1, '#204b46', "AnomaPay's tree", 156, '#fff'));
+  $('stick').append(half(mine, -1, '#c98b3c', label, 47, '#2b1b06'), half(theirs, 1, '#204b46', "AnomaPay's tree", 156, '#fff'));
 }
 
 const help = $('holderhelp').textContent;

@@ -56,7 +56,7 @@ const bound = bindToOrder(Resource, paid, orderSeed(order));          // the one
 
 From there the payment goes on as usual. `test/sdk.test.mjs` runs these lines with the SDK and compares the commitment with ours. `TreeEdge` computes the Merkle path from the hashes that the adapter stores, so the buyer does not download the other notes: read `commitmentCount` and `commitmentTreeLeftSiblings` just before the payment, then add the commitments created since.
 
-A shop that delivers off chain can call `check` with `eth_call`. Then the receipt is never published.
+A shop that delivers off chain can call `check` with `eth_call`. Then the receipt never goes on the chain, but the node that answers sees it: ask your own.
 
 ## What ran
 
