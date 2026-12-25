@@ -1,28 +1,39 @@
 # Buys an item on a local fork of BNB Smart Chain with real zero-knowledge proofs. Nothing in AnomaPay is replaced.
-# RISC Zero can wrap a proof into Groth16 only on x86-64 with Docker, which is what this runner has.
-# The `circuits` job of test.yml checks the same purchase against the circuits without a proof, in minutes.
+#
+#   build   the prover
+#   plan    runs the purchase once without proofs and writes down each of its four transactions
+#   prove   one runner per transaction makes its proof. No node is needed here
+#   replay  the same purchase again on the same block, now against AnomaPay's deployed verifier
+#
+# If one proof fails, "Re-run failed jobs" repeats that one alone. RISC Zero can wrap a proof into Groth16 only on
+# x86-64 with Docker, which these runners have. The proofs in the last artifact can be checked on any machine:
+# unpack it into evidence/real-proof and run `npm run test:proofs`.
 name: real proof
 on:
   workflow_dispatch:
 permissions:
   contents: read
 env:
-  # An archive node: the proofs take hours, and the state of the fork block must still be there at the end.
-  BSC_RPC: https://bsc.api.pocket.network
-  PROVER: ${{ github.workspace }}/prover/target/release/tallygate-prover
+  RUST: 1.100.1
+  PROVER: ${{ github.workspace }}/bin/tallygate-prover
+  # One node for `plan` and `replay`: the second run takes the state of the forked block from the files of the first.
+  BSC_RPC: https://bsc-rpc.publicnode.com
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v5
-      - run: cargo build --release --locked --features prove --manifest-path prover/Cargo.toml
+      - run: rustup toolchain install "$RUST" --profile minimal
+      - run: cargo "+$RUST" build --release --locked --features prove --manifest-path prover/Cargo.toml
+        env: { CARGO_NET_RETRY: 10 }
       - uses: actions/upload-artifact@v4
-        with: { name: prover, path: prover/target/release/tallygate-prover, if-no-files-found: error }
-  prove:
+        with: { name: prover, path: prover/target/release/tallygate-prover, if-no-files-found: error, overwrite: true }
+
+  plan:
     needs: build
-    runs-on: ubuntu-latest
-    timeout-minutes: 355
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -30,16 +41,79 @@ jobs:
       - run: npm ci
       - run: npx hardhat build
       - uses: actions/download-artifact@v4
-        with: { name: prover, path: prover/target/release }
+        with: { name: prover, path: bin }
       - run: chmod +x "$PROVER"
+      - name: Run the purchase and write the plan
+        run: PLAN=plan node --test --test-timeout=600000 test/fork.test.mjs
+      # Runs the same guest programs as the proof. Shows how much there is to prove, and stops here if one refuses.
+      - name: Run AnomaPay's programs without a proof
+        run: |
+          for n in 1 2 3 4; do echo "transaction $n"; "$PROVER" dry < "plan/$n.job.json" > /dev/null; done
+      - run: cp -r cache/edr-fork-cache/rpc_cache plan/rpc_cache
+      - uses: actions/upload-artifact@v4
+        with: { name: plan, path: plan, if-no-files-found: error, overwrite: true }
+
+  prove:
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2, 3, 4]
+    env:
+      # The image that risc0-groth16 3.0.7 (prover/Cargo.lock) runs, held to the content it had on 2026-12-24.
+      IMAGE: risczero/risc0-groth16-prover
+      IMAGE_TAG: v2026-12-01.1
+      IMAGE_DIGEST: sha256:400f9671d1d89daeb1f6e9c4f5694cb7ac4b89e8d0e13945375dca0083815ac7
+      RISC0_WORK_DIR: /tmp/groth16
+    steps:
       - name: Make room, add swap
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
           sudo fallocate -l 16G /tally.swap && sudo chmod 600 /tally.swap && sudo mkswap /tally.swap && sudo swapon /tally.swap
-          df -h / && free -h
-      # The image that risc0-groth16 3.0.7 (prover/Cargo.lock) calls. Fetched first, so that a failure shows early.
-      - run: docker pull risczero/risc0-groth16-prover:v2026-12-01.1
-      - name: Deposit, pay, claim and withdraw with real proofs
-        run: PROVER_MODE=prove RECORD=1 node --test --test-timeout=19800000 test/fork.test.mjs
+          nproc && df -h / && free -h
+      # Fetched first, so that a failure shows before hours of work.
+      - name: Fetch the Groth16 image
+        run: |
+          for i in 1 2 3; do docker pull -q "$IMAGE@$IMAGE_DIGEST" && break; sleep 30; done
+          docker tag "$IMAGE@$IMAGE_DIGEST" "$IMAGE:$IMAGE_TAG"
+          mkdir -p "$RISC0_WORK_DIR"
+      - uses: actions/download-artifact@v4
+        with: { name: prover, path: bin }
+      - uses: actions/download-artifact@v4
+        with: { name: plan, path: plan }
+      - name: Prove transaction ${{ matrix.n }}
+        run: |
+          chmod +x "$PROVER"
+          # A runner that runs out of memory dies without a word. This leaves the last numbers in the log.
+          (while sleep 60; do free -m | awk '/Mem/{m=$3} /Swap/{print "    memory " m " MB, swap " $3 " MB"}'; done) &
+          trap "kill $!" EXIT
+          "$PROVER" prove < plan/${{ matrix.n }}.job.json > ${{ matrix.n }}.proof.json
+          ls -l ${{ matrix.n }}.proof.json
+      # The prover hides what the container says. If the last step got that far, run it again in the open.
+      - name: Say why Groth16 failed
+        if: failure()
+        run: |
+          free -h; df -h /; sudo dmesg | grep -i 'out of memory' || true
+          [ ! -f "$RISC0_WORK_DIR/input.json" ] || docker run --rm -v "$RISC0_WORK_DIR:/mnt" "$IMAGE:$IMAGE_TAG"
       - uses: actions/upload-artifact@v4
-        with: { name: real-proof-run, path: evidence/real-proof-run.json, if-no-files-found: error }
+        with: { name: 'proof-${{ matrix.n }}', path: '${{ matrix.n }}.proof.json', if-no-files-found: error, overwrite: true }
+
+  replay:
+    needs: prove
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - uses: actions/download-artifact@v4
+        with: { name: plan, path: evidence/real-proof }
+      - uses: actions/download-artifact@v4
+        with: { pattern: proof-*, path: evidence/real-proof, merge-multiple: true }
+      - name: Deposit, pay, claim and withdraw with real proofs
+        run: RECORD=1 npm run test:proofs
+      - uses: actions/upload-artifact@v4
+        with: { name: real-proof-run, path: evidence/real-proof, if-no-files-found: error, overwrite: true }

@@ -1,20 +1,34 @@
 // Builds AnomaPay transactions for the fork test: real notes, nullifiers, tree paths, Permit2 signature and delta
 // proof. By default the zero-knowledge proof is empty and contracts/test/AcceptAnyProof.sol lets it through.
-// PROVER=<path of prover/target/release/tallygate-prover> hands every transaction to the real circuits:
-// PROVER_MODE=check runs their constraints, PROVER_MODE=prove makes real proofs.
+// PROVER=<path of the built tallygate-prover> also runs the rules of the real circuits on every transaction.
+// PLAN=<directory> writes down what the prover needs to prove each transaction, without the chain.
+// PROOFS=<directory> uses the proofs made from such a plan, so nothing is replaced.
 import { secp256k1 } from '@noble/curves/secp256k1.js';
 import { encodeAbiParameters, concat, keccak256, toHex } from 'viem';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 import assert from 'node:assert/strict';
 import * as note from '../src/note.js';
 import { FORWARDER, PERMIT2, USDT } from '../src/anomapay.js';
 
-export const random32 = () => note.hex(randomBytes(32));
+export const { PLAN, PROOFS } = process.env;
+/** The seed of all "random" values and the forked block: with both, a later run makes the same transactions again. */
+export const plan = PROOFS ? JSON.parse(readFileSync(join(PROOFS, 'plan.json'), 'utf8')) : { seed: note.hex(randomBytes(32)) };
+let drawn = 0;
+let made = 0;
+export const random32 = () => note.hex(createHash('sha256').update(`${plan.seed} ${drawn++}`).digest());
+const secretKey = () => note.bytes(random32());
+const jsonOf = (value) => JSON.stringify(value, (_, v) => (typeof v === 'bigint' ? String(v) : v));
+export function savePlan(facts) {
+  mkdirSync(PLAN, { recursive: true });
+  writeFileSync(join(PLAN, 'plan.json'), jsonOf({ ...plan, ...facts }) + '\n');
+}
 
 export function person() {
-  const authority = secp256k1.utils.randomSecretKey();
-  const [discovery, encryption] = [0, 1].map(() => secp256k1.getPublicKey(secp256k1.utils.randomSecretKey(), true));
+  const authority = secretKey();
+  const [discovery, encryption] = [0, 1].map(() => secp256k1.getPublicKey(secretKey(), true));
   const auth = secp256k1.getPublicKey(authority, true);
   const nullifierKey = random32();
   const nkCommitment = note.hashBytes(note.bytes(nullifierKey));
@@ -72,11 +86,15 @@ const emptySeal = (selector) => concat([selector, '0x' + '00'.repeat(256)]);
 /** One balanced action as a protocol adapter transaction. */
 export async function transaction(resources, selector, kindTreeRoot) {
   const actionRoot = actionTreeRoot(resources.map((r) => r.tag));
-  if (process.env.PROVER) {
-    const { rcv, ...tx } = await runProver({ forwarder: FORWARDER, token: USDT, resources });
+  const job = jsonOf({ forwarder: FORWARDER, token: USDT, resources });
+  const name = String(++made);
+  const file = (dir, end) => join(dir, `${name}.${end}`);
+  if (PLAN) writeFileSync(file(PLAN, 'job.json'), job);
+  if (PROOFS || process.env.PROVER) {
+    const { rcv, ...tx } = PROOFS ? JSON.parse(readFileSync(file(PROOFS, 'proof.json'), 'utf8')) : await runProver(job);
     const [action] = tx.actions;
     action.unitDelta = { x: BigInt(action.unitDelta.x), y: BigInt(action.unitDelta.y) };
-    // What JavaScript worked out and what the circuits say must agree.
+    // What JavaScript worked out and what the circuits say must agree. A proof of another transaction stops here.
     const facts = (r) => [r.consumed, r.tag, r.logicRef, r.commitmentTreeRoot, r.appData.externalPayload.map((b) => [Number(b.deletionCriterion), b.blob])];
     assert.deepEqual(action.resources.map(facts), resources.map(facts));
     assert.equal(action.actionTreeRoot, actionRoot);
@@ -98,12 +116,12 @@ export async function transaction(resources, selector, kindTreeRoot) {
 
 function runProver(job) {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.env.PROVER, [process.env.PROVER_MODE ?? 'check'], { stdio: ['pipe', 'pipe', 'inherit'] });
+    const child = spawn(process.env.PROVER, ['check'], { stdio: ['pipe', 'pipe', 'inherit'] });
     let out = '';
     child.stdout.on('data', (d) => (out += d));
     child.on('error', reject);
     child.on('close', (code) => (code === 0 ? resolve(JSON.parse(out)) : reject(new Error(`the prover stopped with code ${code}`))));
-    child.stdin.end(JSON.stringify(job, (_, v) => (typeof v === 'bigint' ? String(v) : v)));
+    child.stdin.end(job);
   });
 }
 

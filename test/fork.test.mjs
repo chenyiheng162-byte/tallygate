@@ -1,21 +1,23 @@
 // A private payment through AnomaPay's own mainnet contracts on a local fork of BNB Smart Chain, then the pass.
-// PROVER_MODE=check also runs AnomaPay's circuits, without a proof, on every transaction.
+// PROVER=<path> also runs AnomaPay's circuits, without a proof, on every transaction.
 // REAL: protocol adapter, commitment tree, nullifier set, delta check, ERC-20 forwarder, Permit2 and USDT, all from the
-// forked chain. SIMULATED by default: the RISC Zero verifier is replaced (AcceptAnyProof). With PROVER_MODE=prove
-// nothing is replaced and every transaction carries a real Groth16 proof.
+// forked chain. SIMULATED by default: the RISC Zero verifier is replaced (AcceptAnyProof). With PROOFS=<directory>
+// nothing is replaced and every transaction carries a real Groth16 proof that `real-proof.yml` made.
 import { test, before } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import hre from 'hardhat';
 import { encodeAbiParameters, erc20Abi, keccak256, parseEther, parseEventLogs, toHex } from 'viem';
 import * as note from '../src/note.js';
 import { ADAPTER, FORWARDER, PERMIT2, USDT, adapterAbi, forwarderAbi, routerAbi, verifierAbi } from '../src/anomapay.js';
 import { STATUS, gateCall, readAnswer } from '../src/live.js';
-import { actionTreeRoot, deposited, person, random32, received, signDeposit, spent, transaction, withdrawn } from './pool.mjs';
+import { PLAN, PROOFS, actionTreeRoot, deposited, person, plan, random32, received, savePlan, signDeposit, spent, transaction, withdrawn } from './pool.mjs';
 
 const PRICE = parseEther('5');
 const DEPOSIT = parseEther('20');
-const REAL_PROOFS = Boolean(process.env.PROVER) && process.env.PROVER_MODE === 'prove';
+const REAL_PROOFS = Boolean(PROOFS);
+// Only the purchase itself is proved. The attacks need the replaced verifier.
+const ONLY_PURCHASE = Boolean(PLAN || PROOFS);
 const CIRCUITS = Boolean(process.env.PROVER);
 const PROOF = REAL_PROOFS ? 'groth16' : CIRCUITS ? 'circuit constraints checked, proof stubbed' : 'stubbed';
 let viem, pub, rpc, buyer, seller, fresh, relayer, gate, logicRef, selector, kinds, itemId, verifierFacts, start;
@@ -96,17 +98,29 @@ async function findVerifier() {
   const inner = await ask(stop, 'verifier');
   const [version, sel, root0, root1, id] = await Promise.all(['VERSION', 'SELECTOR', 'CONTROL_ROOT_0', 'CONTROL_ROOT_1', 'BN254_CONTROL_ID'].map((f) => ask(inner, f)));
   verifierFacts = { version, selector: sel, root0, root1, id };
+  // Before anything is replaced: the verifier that AnomaPay uses refuses a proof made of zeros.
+  const nothing = '0x' + '0'.repeat(64);
+  await assert.rejects(pub.readContract({ address: router, abi: routerAbi, functionName: 'verify', args: [selector + '0'.repeat(512), nothing, nothing] }), /reverted/);
   return stop;
 }
 async function replaceVerifier(rpc, verifier) {
-  const stub = await viem.deployContract('AcceptAnyProof');
+  // From an account of its own: otherwise the gate would get another address in a run with real proofs, and those
+  // proofs name the gate.
+  const other = (await viem.getWalletClients())[4];
+  const stub = await viem.deployContract('AcceptAnyProof', [], { client: { wallet: other } });
   await rpc.setCode({ address: verifier, bytecode: await pub.getCode({ address: stub.address }) });
 }
 
 before(async () => {
-  const connection = await hre.network.connect('bscFork');
+  // The state of the forked block, as the first run read it. An ordinary node has forgotten it after some minutes.
+  if (PROOFS && existsSync(`${PROOFS}/rpc_cache`)) cpSync(`${PROOFS}/rpc_cache`, 'cache/edr-fork-cache/rpc_cache', { recursive: true });
+  const { forking } = hre.config.networks.bscFork;
+  const connection = await hre.network.connect({ network: 'bscFork', override: {
+    forking: { url: await forking.url.get(), ...(plan.forkBlock && { blockNumber: Number(plan.forkBlock) }) },
+  } });
   viem = connection.viem;
   pub = await viem.getPublicClient();
+  const forkBlock = String(await pub.getBlockNumber());
   [buyer, seller, fresh, relayer] = await viem.getWalletClients();
   rpc = await viem.getTestClient();
   await rpc.mine({ blocks: 1 });
@@ -119,6 +133,8 @@ before(async () => {
   await rpc.setStorageAt({ address: USDT, index: slot, value: toHex(parseEther('100'), { size: 32 }) });
   await buyer.writeContract({ address: USDT, abi: erc20Abi, functionName: 'approve', args: [PERMIT2, 2n ** 256n - 1n] });
   gate = await viem.deployContract('Tallygate', [FORWARDER]);
+  if (PLAN) savePlan({ forkBlock, gate: gate.address });
+  if (PROOFS) assert.equal(gate.address, plan.gate, 'the proofs are for another gate');
   await gate.write.list([USDT, PRICE, shop.valueRef, shop.nkCommitment], { account: seller.account });
   itemId = 0n;
   run.forkBlock = String(await pub.getBlockNumber());
@@ -155,8 +171,7 @@ test('private payment, then a pass for an account that never held the money', as
   const wallet = await deposit(DEPOSIT);
   const holder = fresh.account.address;
   const order = orderFor(holder);
-  // Another deposit comes in between. Real proofs take long, so that run goes without it.
-  if (!REAL_PROOFS) await deposit(DEPOSIT / 2n);
+  await deposit(DEPOSIT / 2n); // another deposit comes in between
   const pool = await pub.readContract({ address: USDT, abi: erc20Abi, functionName: 'balanceOf', args: [FORWARDER] });
   const p = await pay(wallet.mine, order);
   assert.equal(await pub.readContract({ address: USDT, abi: erc20Abi, functionName: 'balanceOf', args: [FORWARDER] }), pool, 'no token moves in a private payment');
@@ -165,7 +180,7 @@ test('private payment, then a pass for an account that never held the money', as
   const payment = await pub.getTransaction({ hash: p.tx.transactionHash });
   assert.equal(payment.from, relayer.account.address.toLowerCase(), 'a relayer sends the payment');
   assert.ok(!payment.input.toLowerCase().includes(buyer.account.address.slice(2).toLowerCase()), 'the payment does not name the paying wallet');
-  if (!REAL_PROOFS) assert.notEqual(p.spentFrom, wallet.root, 'the payment does not point at the deposit');
+  assert.notEqual(p.spentFrom, wallet.root, 'the payment does not point at the deposit');
 
   assert.equal(await status(itemId, holder, p.receipt), 'Valid');
   assert.equal(await status(itemId, buyer.account.address, p.receipt), 'NotInPool', 'another holder');
@@ -195,10 +210,10 @@ test('private payment, then a pass for an account that never held the money', as
     gas: { deposit: String(wallet.tx.gasUsed), payment: String(p.tx.gasUsed), claim: String(claim.gasUsed) },
     payer: buyer.account.address, forwarder: FORWARDER, adapter: ADAPTER, proof: PROOF,
   });
-  if (process.env.RECORD) writeFileSync(REAL_PROOFS ? 'evidence/real-proof-run.json' : 'evidence/fork-run.json', JSON.stringify(run, null, 2) + '\n');
+  if (process.env.RECORD) writeFileSync(REAL_PROOFS ? `${PROOFS}/run.json` : 'evidence/fork-run.json', JSON.stringify(run, null, 2) + '\n');
 });
 
-test('payments that must not open the gate', { skip: REAL_PROOFS }, async () => {
+test('payments that must not open the gate', { skip: ONLY_PURCHASE }, async () => {
   const holder = fresh.account.address;
   const [toBuyer, toAccount] = [{ valueRef: buyerKeys.valueRef, nkCommitment: buyerKeys.nkCommitment }, { valueRef: accountRef(buyer.account.address) }];
   for (const [name, change, owner] of [
@@ -219,7 +234,7 @@ test('payments that must not open the gate', { skip: REAL_PROOFS }, async () => 
   else assert.equal(await status(itemId, holder, (await dressedUp).receipt), 'NotInPool');
 });
 
-test('the page runs this contract: same code, same answers through state overrides', { skip: REAL_PROOFS }, async () => {
+test('the page runs this contract: same code, same answers through state overrides', { skip: ONLY_PURCHASE }, async () => {
   const saved = JSON.parse(readFileSync('evidence/fork-run.json', 'utf8'));
   if (!process.env.RECORD) assert.equal(saved.gateCode, run.gateCode, 'record the run again: RECORD=1 npm run test:fork');
   const order = { ...orderFor(random32().slice(0, 42)), gate: '0x' + '7a'.repeat(20) };
@@ -236,7 +251,7 @@ test('the page runs this contract: same code, same answers through state overrid
   assert.equal((await ask({ used: note.commitment(paid) })).status, 'AlreadyUsed');
 });
 
-test('the gate stays shut while AnomaPay is paused or its token logic is denied', { skip: REAL_PROOFS }, async () => {
+test('the gate stays shut while AnomaPay is paused or its token logic is denied', { skip: ONLY_PURCHASE }, async () => {
   const { mine } = await deposit(DEPOSIT / 2n);
   const p = await pay(mine, orderFor(fresh.account.address));
   assert.equal(await status(itemId, fresh.account.address, p.receipt), 'Valid');

@@ -12,7 +12,8 @@
     "build": "hardhat build",
     "test": "node --test test/note.test.mjs test/sdk.test.mjs",
     "test:fork": "hardhat build && node --test --test-timeout=600000 test/fork.test.mjs",
-    "test:circuits": "cargo build --locked --manifest-path prover/Cargo.toml && hardhat build && PROVER=prover/target/debug/tallygate-prover PROVER_MODE=check node --test --test-timeout=600000 test/fork.test.mjs",
+    "test:circuits": "cargo build --locked --manifest-path prover/Cargo.toml && hardhat build && PROVER=prover/target/debug/tallygate-prover node --test --test-timeout=600000 test/fork.test.mjs",
+    "test:proofs": "hardhat build && PROOFS=evidence/real-proof node --test --test-timeout=600000 test/fork.test.mjs",
     "web": "node scripts/build-web.mjs",
     "test:page": "node test/page.check.mjs"
   },

@@ -43,7 +43,7 @@ export const adapterAbi = [
   ] },
 ];
 export const forwarderAbi = [fn('getProtocolAdapter', [], ['address']), fn('getLogicRef', [], ['bytes32'])];
-export const routerAbi = [fn('getVerifier', ['bytes4'], ['address'])];
+export const routerAbi = [fn('getVerifier', ['bytes4'], ['address']), fn('verify', ['bytes', 'bytes32', 'bytes32'], [])];
 export const verifierAbi = [
   fn('verifier', [], ['address']), fn('VERSION', [], ['string']), fn('SELECTOR', [], ['bytes4']),
   fn('CONTROL_ROOT_0', [], ['bytes16']), fn('CONTROL_ROOT_1', [], ['bytes16']), fn('BN254_CONTROL_ID', [], ['bytes32']),

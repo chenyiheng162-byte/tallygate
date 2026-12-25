@@ -2,6 +2,7 @@
 //!
 //! `check` runs the constraints of the compliance and transfer circuits natively and leaves the proof empty.
 //! `prove` makes the RISC Zero proofs, aggregates them and wraps them into one Groth16 proof (cargo feature `prove`).
+//! `dry` runs the same guest programs without a proof and says how much there is to prove (cargo feature `prove`).
 
 use std::io::Read;
 
@@ -224,45 +225,122 @@ fn check(compliance: &ComplianceWitness, logics: &[TokenTransferWitness], root: 
 }
 
 #[cfg(not(feature = "prove"))]
-fn prove(_: &ComplianceWitness, _: &[TokenTransferWitness]) -> Result<(AggregationInstance, Vec<u8>, Vec<u8>)> {
+fn prove(_: &ComplianceWitness, _: &[TokenTransferWitness], _: bool) -> Result<(AggregationInstance, Vec<u8>, Vec<u8>)> {
     anyhow::bail!("this build has no prover: build with `--features prove`")
 }
 
+/// Runs AnomaPay's guest programs and proves them, one segment at a time, with a line on stderr for every step.
 #[cfg(feature = "prove")]
-fn prove(compliance: &ComplianceWitness, logics: &[TokenTransferWitness]) -> Result<(AggregationInstance, Vec<u8>, Vec<u8>)> {
-    use anoma_rm_risc0::action::Action;
-    use anoma_rm_risc0::logic_proof::LogicProver;
-    use anoma_rm_risc0::proving_system::{JournalEncoding, ProofType, encode_seal};
-    use anoma_rm_risc0::transaction::{self, Delta, Transaction};
-    use anoma_rm_risc0::{compliance_unit, delta_proof, logic_proof};
-    use anomapay_erc20_library::TransferLogic;
-    use std::time::Instant;
+mod guest {
+    use anyhow::{Context, Result, bail};
+    use risc0_zkvm::{
+        ExecutorEnvBuilder, ExecutorImpl, FakeReceipt, ProverOpts, Receipt, Segment, SessionEvents, VerifierContext,
+        get_prover_server,
+    };
+    use std::{cell::Cell, time::Instant};
 
-    ensure!(TransferLogic::verifying_key() == digest(TRANSFER_CIRCUIT)?, "the library has another circuit");
-    let start = Instant::now();
-    let mut inputs = Vec::new();
-    for (position, logic) in logics.iter().enumerate() {
-        let proof = TransferLogic { witness: logic.clone() }.prove(ProofType::Succinct).map_err(|e| anyhow!("transfer proof {position}: {e}"))?;
-        inputs.push(logic_proof::verifier_to_input(proof).map_err(|e| anyhow!("{e}"))?);
-        eprintln!("transfer proof {position} done at {:?}", start.elapsed());
+    /// We estimate 10 GB of memory for a segment of 2^20 cycles; each step down halves that. SEGMENT_PO2 changes it.
+    const SEGMENT_PO2: u32 = 19;
+
+    struct Progress {
+        segments: usize,
+        start: Cell<Instant>,
     }
-    let unit = compliance_unit::create(compliance, ProofType::Succinct).map_err(|e| anyhow!("compliance proof: {e}"))?;
-    let kinds = compliance_unit::get_instance(&unit).map_err(|e| anyhow!("{e}"))?.kind_tree_root;
-    eprintln!("compliance proof done at {:?}", start.elapsed());
+    impl SessionEvents for Progress {
+        fn on_pre_prove_segment(&self, _: &Segment) {
+            self.start.set(Instant::now());
+        }
+        fn on_post_prove_segment(&self, segment: &Segment) {
+            eprintln!("  segment {} of {}: {:.0?}", segment.index + 1, self.segments, self.start.get().elapsed());
+        }
+    }
+
+    /// With `dry` the program runs without a proof, and the receipt is one that no verifier accepts.
+    pub fn run(name: &str, env: &mut ExecutorEnvBuilder<'_>, elf: &[u8], dry: bool) -> Result<Receipt> {
+        let po2 = std::env::var("SEGMENT_PO2").map_or(Ok(SEGMENT_PO2), |v| v.parse()).context("SEGMENT_PO2")?;
+        let mut session = ExecutorImpl::from_elf(env.segment_limit_po2(po2).build()?, elf)?.run()?;
+        let segments = session.segments.len();
+        eprintln!("{name}: {segments} segments of at most 2^{po2} cycles, {} cycles in all", session.total_cycles);
+        if dry {
+            let journal = session.journal.clone().unwrap_or_default().bytes;
+            return Ok(Receipt::new(FakeReceipt::new(session.claim()?).into(), journal));
+        }
+        let start = Instant::now();
+        session.add_hook(Progress { segments, start: Cell::new(start) });
+        let receipt = get_prover_server(&ProverOpts::succinct())?
+            .prove_session(&VerifierContext::default(), &session)
+            .with_context(|| format!("{name}: the proof failed"))?
+            .receipt;
+        eprintln!("{name}: proved in {:.0?}", start.elapsed());
+        Ok(receipt)
+    }
+
+    /// Wraps a proof into Groth16 with the Docker image that risc0-groth16 names. The proof before it took long, so
+    /// this step gets a second chance.
+    pub fn wrap(receipt: &Receipt) -> Result<Receipt> {
+        let opts = ProverOpts::groth16();
+        for attempt in 1..=2 {
+            let start = Instant::now();
+            match get_prover_server(&opts)?.compress(&opts, receipt) {
+                Ok(wrapped) => {
+                    eprintln!("Groth16 proof done in {:.0?}", start.elapsed());
+                    return Ok(wrapped);
+                }
+                Err(e) => eprintln!("Groth16, attempt {attempt}: {e:#}"),
+            }
+        }
+        bail!("no Groth16 proof. The container's own message is hidden; run it on $RISC0_WORK_DIR to see it")
+    }
+}
+
+/// `dry` runs the same programs without proofs and stops there: it shows the work ahead, and that no program refuses.
+#[cfg(feature = "prove")]
+fn prove(compliance: &ComplianceWitness, logics: &[TokenTransferWitness], dry: bool) -> Result<(AggregationInstance, Vec<u8>, Vec<u8>)> {
+    use anoma_rm_risc0::action::Action;
+    use anoma_rm_risc0::aggregation_instance::abi_decode_instance;
+    use anoma_rm_risc0::compliance_unit::{self, ComplianceUnit};
+    use anoma_rm_risc0::constants::{BATCH_AGGREGATION_EVM_PK, COMPLIANCE_PK};
+    use anoma_rm_risc0::logic_proof::{self, LogicProver, LogicVerifier};
+    use anoma_rm_risc0::proving_system::{JournalEncoding, encode_seal};
+    use anoma_rm_risc0::transaction::{self, Aggregation, Delta, Transaction};
+    use anoma_rm_risc0::delta_proof;
+    use anomapay_erc20_library::TransferLogic;
+    use risc0_zkvm::ExecutorEnv;
+
+    let verifying_key = TransferLogic::verifying_key();
+    ensure!(verifying_key == digest(TRANSFER_CIRCUIT)?, "the library has another circuit");
+    let mut logic_verifier_inputs = Vec::new();
+    for (position, logic) in logics.iter().enumerate() {
+        let name = format!("transfer proof {} of {}", position + 1, logics.len());
+        let receipt = guest::run(&name, ExecutorEnv::builder().write(logic)?, TransferLogic::proving_key(), dry)?;
+        let proof = LogicVerifier { proof: bincode::serialize(&receipt.inner)?, instance: receipt.journal.bytes, verifying_key };
+        logic_verifier_inputs.push(logic_proof::verifier_to_input(proof).map_err(|e| anyhow!("{e}"))?);
+    }
+    let receipt = guest::run("compliance proof", ExecutorEnv::builder().write(compliance)?, COMPLIANCE_PK, dry)?;
+    let compliance_unit = ComplianceUnit { proof: bincode::serialize(&receipt.inner)?, instance: receipt.journal.bytes };
+    let kinds = compliance_unit::get_instance(&compliance_unit).map_err(|e| anyhow!("{e}"))?.kind_tree_root;
 
     let witness = delta_proof::from_bytes_vec(&[compliance.rcv.clone()]).map_err(|e| anyhow!("{e}"))?;
-    let action = Action { compliance_unit: unit, logic_verifier_inputs: inputs };
-    let mut tx = transaction::generate_delta_proof(Transaction::create(vec![action], Delta::Witness(witness)))
-        .map_err(|e| anyhow!("delta proof: {e}"))?;
-    transaction::aggregate(&mut tx, ProofType::Groth16, JournalEncoding::Abi).map_err(|e| anyhow!("aggregation: {e}"))?;
-    transaction::verify(&tx, kinds, JournalEncoding::Abi).map_err(|e| anyhow!("the finished transaction: {e}"))?;
-    eprintln!("Groth16 proof done at {:?}", start.elapsed());
+    let actions = vec![Action { compliance_unit, logic_verifier_inputs }];
+    // The same steps as `transaction::aggregate`, which cannot limit the size of a segment.
+    let mut env = ExecutorEnv::builder();
+    let batch = transaction::aggregation_witness(&actions, COMPLIANCE_VK, &mut env).map_err(|e| anyhow!("{e}"))?;
+    let mut receipt = guest::run("aggregation proof", env.write(&batch)?, BATCH_AGGREGATION_EVM_PK, dry)?;
+    let instance = abi_decode_instance(&receipt.journal.bytes).map_err(|e| anyhow!("{e}"))?;
+    if dry {
+        return Ok((instance, Vec::new(), Vec::new()));
+    }
+    receipt = guest::wrap(&receipt)?;
 
+    let mut tx = transaction::generate_delta_proof(Transaction::create(actions, Delta::Witness(witness)))
+        .map_err(|e| anyhow!("delta proof: {e}"))?;
+    let proof = bincode::serialize(&receipt.inner)?;
+    let seal = encode_seal(&proof).map_err(|e| anyhow!("{e}"))?;
+    tx.aggregation = Some(Aggregation { proof, instance: instance.clone() });
+    tx.actions = None;
+    transaction::verify(&tx, kinds, JournalEncoding::Abi).map_err(|e| anyhow!("the finished transaction: {e}"))?;
     let Delta::Proof(delta) = &tx.delta_proof else { anyhow::bail!("no delta proof") };
-    let delta = delta.to_bytes().to_vec();
-    let aggregation = tx.aggregation.context("no aggregation")?;
-    let seal = encode_seal(&aggregation.proof).map_err(|e| anyhow!("{e}"))?;
-    Ok((aggregation.instance, delta, seal))
+    Ok((instance, delta.to_bytes().to_vec(), seal))
 }
 
 fn hex0x(data: &[u8]) -> String {
@@ -329,11 +407,11 @@ fn main() -> Result<()> {
             out["rcv"] = json!(hex0x(&compliance.rcv));
             out
         }
-        "prove" => {
-            let (instance, delta, seal) = prove(&compliance, &logics)?;
+        "prove" | "dry" => {
+            let (instance, delta, seal) = prove(&compliance, &logics, mode == "dry")?;
             output(&instance, &delta, &seal)
         }
-        other => anyhow::bail!("unknown mode {other:?}: use `check` or `prove`"),
+        other => anyhow::bail!("unknown mode {other:?}: use `check`, `dry` or `prove`"),
     };
     println!("{out}");
     Ok(())

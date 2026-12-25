@@ -4369,8 +4369,10 @@ dependencies = [
  "anomapay_erc20_library",
  "anomapay_erc20_witness",
  "anyhow",
+ "bincode",
  "hex",
  "k256",
+ "risc0-zkvm",
  "serde",
  "serde_json",
 ]

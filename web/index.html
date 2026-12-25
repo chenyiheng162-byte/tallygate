@@ -12,7 +12,7 @@
 <body>
 <header>
   <a class="name" href="#top">Tallygate</a>
-  <nav><a href="#ran">What ran</a><a href="#how">How it works</a></nav>
+  <nav><a href="#ran">What ran</a><a href="#how">How it works</a><a href="https://github.com/chenyiheng162-byte/tallygate">Code</a></nav>
 </header>
 <main id="top">
   <section class="intro">
@@ -54,6 +54,7 @@
   <section id="live">
     <h2>The tree is the real one</h2>
     <p>Tallygate is not deployed. When you press a button, this page asks a public BNB Chain node to run the contract's code for one read, with your pretended payment added to AnomaPay's list of tree roots. Everything else the contract reads is live. Nothing is written.</p>
+    <p>Look at them yourself: AnomaPay's <a href="https://bscscan.com/address/0x96F77C57a9fD3C3bD9fa249dEd3D81335BFD053b">protocol adapter</a> keeps the tree, its <a href="https://bscscan.com/address/0x4902fDf89CaA9F5957892367FE6ef2fa65Daa607">token forwarder</a> holds the USDT, and <a href="https://github.com/chenyiheng162-byte/tallygate/blob/main/contracts/Tallygate.sol">Tallygate.sol</a> is the contract the node runs.</p>
     <p id="livetext">Reading AnomaPay's tree from BNB Chain…</p>
   </section>
 
