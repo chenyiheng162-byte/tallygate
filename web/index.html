@@ -90,7 +90,7 @@
     </ol>
     <p>The money goes straight to the shop's private balance. Tallygate never holds it and has no owner. Seeing a receipt does not let anybody spend the note.</p>
     <h3>What a claim reveals</h3>
-    <p>That this item was paid for, for how much, by which note, and who holds the pass. It does not reveal the wallet that paid. The privacy is lost if you send the payment from your own account, because the claim names the note and the chain shows who sent it: let a relayer send it. And if you deposited exactly 5 USDT a minute earlier, anybody can guess. A shop that delivers off chain can check the receipt with a free read, and then nothing goes on the chain. The node it asks still sees the receipt, so a shop should ask its own.</p>
+    <p>That this item was paid for, for how much, by which note, and who holds the pass. It does not reveal the wallet that paid. The privacy is lost if you send the payment from your own account, because the claim names the note and the chain shows who sent it: let a relayer send it. And if you deposited exactly 5 USDT a minute earlier, anybody can guess. A shop that delivers off chain can check the receipt with a free read, and then nothing goes on the chain. Such a shop has to remember which receipts it has served, and ask the buyer to sign with the pass wallet. The node it asks still sees the receipt, so a shop should ask its own.</p>
     <h3>What it needs</h3>
     <p>A client that lets the buyer choose the seed. AnomaPay's app does not offer that today; its <a href="https://github.com/anoma/anoma-app-sdk">open source SDK</a> can build such a note. If the seed is wrong, the shop still has the money but the gate stays shut, so the buyer has to ask the shop.</p>
   </section>

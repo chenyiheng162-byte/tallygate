@@ -2,7 +2,7 @@
 
 A contract that gives a pass for a private [AnomaPay](https://anomapay.app) payment on BNB Chain.
 
-**Try it, no wallet needed: https://chenyiheng162-byte.github.io/tallygate/** Type the address that should get the pass and press "Pay privately": the gate opens. Then press "Steal it for another wallet": it stays shut. Both answers come from a public BNB Chain node that runs this contract against AnomaPay's live contracts.
+**Try it, no wallet needed: https://chenyiheng162-byte.github.io/tallygate/** Type the address that should get the pass and press "Pay privately": the gate opens. Then press "Steal it for another wallet": it stays shut. Both answers come from a public BNB Chain node that runs this contract against AnomaPay's live contracts. ([77 second video](https://chenyiheng162-byte.github.io/tallygate/pitch.mp4), no sound.)
 
 ![The page after a pretended payment: both halves of the stick fit and the gate is open](docs/page.png)
 
@@ -56,7 +56,7 @@ const bound = bindToOrder(Resource, paid, orderSeed(order));          // the one
 
 From there the payment goes on as usual. `test/sdk.test.mjs` runs these lines with the SDK and compares the commitment with ours. `TreeEdge` computes the Merkle path from the hashes that the adapter stores, so the buyer does not download the other notes: read `commitmentCount` and `commitmentTreeLeftSiblings` just before the payment, then add the commitments created since.
 
-A shop that delivers off chain can call `check` with `eth_call`. Then the receipt never goes on the chain, but the node that answers sees it: ask your own.
+A shop that delivers off chain can call `check` with `eth_call`. Then the receipt never goes on the chain, but the node that answers sees it: ask your own. `check` writes nothing, so such a shop must do two things itself: remember the commitments it has served (`check` returns them), and have the buyer sign with the holder's wallet, because anybody who has a copy of the receipt can show it.
 
 ## What ran
 
@@ -83,14 +83,18 @@ npm ci
 npm test
 npm run test:fork
 npm run test:circuits   # needs Rust
+npm run test:proofs     # the recorded run with real proofs, repeated on a fork
+npm run check:live      # the two deposit proofs against the live adapter
 npm run web && CHROME=/path/to/chrome npm run test:page
 ```
 
-`BSC_RPC` sets the node to fork from.
+`BSC_RPC` sets the node to fork from, and the node `check:live` asks.
+
+`check:live` sends nothing. It is an `eth_call` on BNB Smart Chain, with the test account's USDT and allowance set for that one read: AnomaPay's deployed adapter accepts the two deposit transactions of the recorded run, and refuses each with one digit of the proof changed. The other two spend notes that exist only on the fork.
 
 ### With real proofs
 
-Making a Groth16 proof needs x86-64 Linux with Docker, so `.github/workflows/real-proof.yml` does it on GitHub's free runners: one run writes down the four transactions and rehearses them without proofs, four runners prove one each, and a last run repeats the purchase on the same block against the deployed verifier. Checking those proofs needs neither: unpack the artifact `real-proof-run` into `evidence/real-proof` and run `npm run test:proofs` on any machine. Leave `BSC_RPC` unset for that: the state of the forked block is saved with the proofs under the default node's address, and the node only has to say which chain it is on and its newest block. The keys in it are made up for the test.
+Making a Groth16 proof needs x86-64 Linux with Docker, so `.github/workflows/real-proof.yml` does it on GitHub's free runners: one run writes down the four transactions and rehearses them without proofs, four runners prove one each, and a last run repeats the purchase on the same block against the deployed verifier. Checking those proofs needs neither: the run is in `evidence/real-proof`, so `npm run test:proofs` works on any machine. Leave `BSC_RPC` unset for that: the state of the forked block is saved with the proofs under the default node's address, and the node only has to say which chain it is on and its newest block. The keys in it are made up for the test.
 
 ## AnomaPay's contracts on BNB Smart Chain
 
