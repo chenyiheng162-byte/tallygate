@@ -1,11 +1,15 @@
-// Opens the built page in headless Chrome, buys for an address of its own, tries every way to cheat, and checks both screen widths.
-// CHROME=<path> SHOTS=<directory for screenshots, optional> node test/page.check.mjs
+// Opens the built page in headless Chrome, buys for an address of its own, tries every way to cheat, and checks the screen widths.
+// Chrome is found automatically (PATH, usual install spots, Playwright's cache); CHROME=<path> overrides.
+// As root, --no-sandbox is added (Chrome refuses to start sandboxed as root). CHROME_NO_SANDBOX=1 forces it.
+// SHOTS=<directory for screenshots, optional> node test/page.check.mjs
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
+import { existsSync } from 'node:fs';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { extname, join } from 'node:path';
+import { delimiter, extname, join } from 'node:path';
+import { chromeArgs, findChrome } from './chrome.mjs';
 
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' };
 const server = createServer(async (q, r) => {
@@ -17,16 +21,20 @@ const server = createServer(async (q, r) => {
 await new Promise((ok) => server.once('listening', ok));
 const url = `http://127.0.0.1:${server.address().port}/`;
 
+const onPath = (name) => (process.env.PATH ?? '').split(delimiter).map((d) => join(d, name)).find((f) => existsSync(f)) ?? null;
+const { chrome: chromePath, tried } = findChrome({ env: process.env, onPath });
+if (!chromePath) throw new Error(`no Chrome/Chromium found; tried ${tried.join(', ')}. Set CHROME=/path/to/chrome.`);
 const profile = await mkdtemp(join(tmpdir(), 'tallygate-page-'));
-const chrome = spawn(process.env.CHROME ?? 'google-chrome', ['--headless=new', '--mute-audio', '--disable-gpu', '--no-first-run',
-  '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
+const chrome = spawn(chromePath, chromeArgs(profile, { env: process.env }), { stdio: ['ignore', 'ignore', 'pipe'] });
 const closed = new Promise((ok) => chrome.once('close', ok));
 try {
   const endpoint = await new Promise((ok, no) => {
     let log = '';
-    chrome.once('error', no);
+    const fail = (why) => no(new Error(`Chrome (${chromePath}) ${why}. Its stderr:\n${log.slice(-4000) || '(empty)'}`));
+    chrome.once('error', (e) => fail(`could not start: ${e.message}`));
+    chrome.once('close', (code) => fail(`exited with code ${code} before DevTools was ready`));
     chrome.stderr.on('data', (d) => { log += d; const m = log.match(/ws:\/\/\S+/); if (m) ok(m[0]); });
-    setTimeout(() => no(new Error('Chrome did not start')), 30_000).unref();
+    setTimeout(() => fail('did not start within 30s'), 30_000).unref();
   });
   const ws = new WebSocket(endpoint);
   await new Promise((ok, no) => { ws.onopen = ok; ws.onerror = no; });
@@ -52,7 +60,7 @@ try {
   await page('Runtime.enable');
   await page('Page.enable');
 
-  for (const [width, height] of [[390, 844], [1280, 800]]) {
+  for (const [width, height] of [[375, 812], [390, 844], [1280, 800]]) {
     await page('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width < 700 });
     await page('Page.navigate', { url });
     for (let i = 0; i < 100 && !(await js("document.getElementById('livetext')?.textContent.match(/same as the contract|did not answer/) ? 1 : 0")); i++) await pause(250);
@@ -66,15 +74,25 @@ try {
     assert.equal(await js("document.getElementById('cheats').hidden"), true, 'a wrong address must not pay');
     await js(`document.getElementById('holder').value = '${mine}'; document.getElementById('holder').blur(); document.getElementById('pay').click()`);
     await pause(900);
-    assert.equal(await js("document.getElementById('verdict').textContent"), 'Gate open');
+    assert.match(await js("document.getElementById('verdict').textContent"), /^Gate open( \(local check only\))?$/);
     assert.ok(await inView('verdict'), `${width}: the answer is on the screen`);
     assert.match(await js("document.getElementById('why').textContent"), /The pass goes to 0x529084…169ee7\./);
     assert.match(await js("document.getElementById('numbers').textContent"), new RegExp(mine.toLowerCase()));
     const node = async (status) => {
       for (let i = 0; i < 100 && (await js("document.getElementById('node').textContent")).startsWith('Asking'); i++) await pause(250);
       const said = await js("document.getElementById('node').textContent");
-      if (said.startsWith('No BNB Chain node') && !process.env.NODE_MUST_ANSWER) return console.log(`${width}: ${said}`);
+      // Until a node confirms, the headline must say "local check only" and show the banner.
+      const verdict = await js("document.getElementById('verdict').textContent");
+      const banner = await js("({ hidden: document.getElementById('banner').hidden, text: document.getElementById('banner').textContent })");
+      if (said.startsWith('No BNB Chain node') && !process.env.NODE_MUST_ANSWER) {
+        assert.match(verdict, /\(local check only\)$/, verdict);
+        assert.equal(banner.hidden, false, 'the degraded banner shows when no node answers');
+        assert.match(banner.text, /local check only, not confirmed on chain/);
+        return console.log(`${width}: ${said}`);
+      }
       assert.ok(said.endsWith(`Its answer: ${status}.`), said);
+      assert.ok(!verdict.includes('local check only'), `confirmed verdict is plain: ${verdict}`);
+      assert.equal(banner.hidden, true, 'the banner hides once a node confirms');
     };
     await node('Valid');
     await shot(`${width}-open.png`);
@@ -89,6 +107,17 @@ try {
       if (name === 'twice') { await pause(500); await shot(`${width}-used.png`); }
       if (name === 'wallet') { await shot(`${width}-shut.png`); }
     }
+    // Editing the holder clears the old answer and the cheat buttons; paying again reopens for the new address.
+    await js("{ const h = document.getElementById('holder'); h.value = '0x' + '33'.repeat(20); h.dispatchEvent(new Event('input', { bubbles: true })); }");
+    assert.equal(await js("document.getElementById('verdict').textContent"), 'Result cleared: the address changed');
+    assert.equal(await js("document.getElementById('banner').hidden"), false);
+    assert.equal(await js("document.getElementById('cheats').hidden"), true, 'no cheating on a stale receipt');
+    assert.equal(await js("document.querySelector('[data-try=valid]').getAttribute('aria-pressed')"), 'false');
+    await js("document.getElementById('pay').click()");
+    await pause(900);
+    assert.match(await js("document.getElementById('verdict').textContent"), /^Gate open( \(local check only\))?$/);
+    assert.match(await js("document.getElementById('why').textContent"), /0x333333…333333/);
+    await node('Valid');
     await js("document.getElementById('seen').scrollIntoView({ block: 'center', behavior: 'instant' })");
     await shot(`${width}-seen.png`);
     assert.match(await js("document.getElementById('proof').textContent"), /checked the receipt of that run again/);
