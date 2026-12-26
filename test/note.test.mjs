@@ -1,6 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { keccak256, toFunctionSelector, toHex } from 'viem';
 import * as note from '../src/note.js';
+import { adapterAbi } from '../src/anomapay.js';
 
 const leaf = (i) => note.hashBytes(note.uint(i, 32));
 const full = (leaves) => {
@@ -47,4 +50,21 @@ test('bad input is refused', () => {
   assert.throws(() => note.sellerKeys(new Uint8Array(134)), /135/);
   assert.throws(() => note.sellerKeys(new Uint8Array(135).fill(2)), /checksum/);
   assert.throws(() => new note.TreeEdge(3, []), /edge/);
+});
+
+// The page sends these as raw hex. A wrong one does not break it loudly: it says the node did not answer.
+const source = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
+
+test("the page's selectors are the adapter's functions", () => {
+  const written = source('web/app.js').match(/const SELECTORS = \[([^\]]*)\]/)[1].match(/0x[0-9a-f]{8}/g);
+  const names = ['commitmentCount', 'commitmentTreeLeftSiblings', 'latestCommitmentTreeRoot'];
+  assert.deepEqual(written, names.map((name) => toFunctionSelector(adapterAbi.find((f) => f.name === name))));
+});
+
+test('the hand-written selector and order domain match the contract', () => {
+  assert.equal(
+    source('src/live.js').match(/const CHECK = '(0x[0-9a-f]{8})'/)[1],
+    toFunctionSelector('check(uint256,address,(bytes32,bytes32,uint256,bytes32[]))'),
+  );
+  assert.equal(note.ORDER_DOMAIN, keccak256(toHex('Tallygate order v1')));
 });
