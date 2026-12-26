@@ -17,6 +17,7 @@
 <main id="top">
   <section class="intro">
     <h1>Pay in private.<br>Open the gate with any wallet.</h1>
+    <p class="boundary"><b>Limits:</b> the pass holder is public; the payer is hidden only if a relayer sends the payment; AnomaPay's app cannot choose the seed yet, so the buyer needs an SDK-based client.</p>
     <p>Buy a ticket with a normal USDT transfer, and anybody can look up your wallet: what it holds and what else it paid for. <a href="https://anomapay.app">AnomaPay</a> hides which wallet paid, but then a ticket contract cannot tell that you did. Tallygate can: it finds your payment in AnomaPay's records and gives the pass to any wallet you name.</p>
   </section>
 
@@ -34,6 +35,7 @@
     <div class="result">
       <svg id="stick" viewBox="0 -10 640 210" role="img" aria-labelledby="sticktitle"><title id="sticktitle">Two halves of a tally stick</title></svg>
       <p id="verdict" role="status">When the two halves fit, the gate opens. Once.</p>
+      <p id="banner" class="banner" role="alert" hidden></p>
       <p id="why" class="small">The top half is your receipt. The bottom half is AnomaPay's tree of payments on BNB Chain.</p>
       <p id="node" class="small" role="status"></p>
     </div>
@@ -78,6 +80,7 @@
     <p>We ran a whole purchase on a local copy of BNB Chain, against the contracts AnomaPay uses there today: deposit, private payment, pass, and the shop's withdrawal.</p>
     <table><tbody id="runs"></tbody></table>
     <p id="proof"></p>
+    <p>One part was replaced in the fork run (<code>npm run test:fork</code>): the RISC Zero verifier was swapped for one that accepts any proof. The real Groth16 proofs were checked separately, against AnomaPay's deployed verifier, in another workflow. The <a href="https://github.com/chenyiheng162-byte/tallygate/blob/main/README.md#what-ran">README table</a> lists, run by run, what was real and what was replaced.</p>
     <p>Nothing was sent to the public chain, and Tallygate is not deployed there. It has not been audited.</p>
   </section>
 

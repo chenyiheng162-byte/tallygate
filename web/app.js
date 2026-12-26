@@ -1,8 +1,10 @@
 import * as note from '../src/note.js';
 import { gateCall, readAnswer } from '../src/live.js';
 import { ADAPTER, FORWARDER, USDT } from '../src/anomapay.js';
+import { DEFAULT_BSC_RPC, FALLBACK_BSC_RPC } from '../src/rpc.js';
+import { STALE_BANNER, STALE_VERDICT, bannerText, verdictText } from '../src/verdict.js';
 
-const RPC = ['https://bsc-rpc.publicnode.com', 'https://bsc-dataseed.bnbchain.org'];
+const RPC = [DEFAULT_BSC_RPC, FALLBACK_BSC_RPC];
 const PRICE = 5n * 10n ** 18n;
 const { edge: savedEdge, logicRef, item: shop, order: savedOrder } = FORK_RUN;
 const $ = (id) => document.getElementById(id);
@@ -77,14 +79,20 @@ function cheat(change, why) {
   const p = pay(honest.order.holder, change);
   return [p, check(p), why];
 }
-const said = { Valid: 'Gate open', NotInPool: 'Gate shut: no such payment', AlreadyUsed: 'Gate shut: receipt already used' };
 
 let asked = 0;
+/** Headline + banner for one answer: plain only once a node has confirmed it. */
+function mark(status, state) {
+  $('verdict').textContent = verdictText(status, state);
+  $('verdict').className = state !== 'confirmed' ? 'local' : status === 'Valid' ? 'good' : 'bad';
+  const banner = bannerText(state);
+  $('banner').textContent = banner;
+  $('banner').hidden = !banner;
+}
 function show(name) {
   const [p, result, why] = attempts[name]();
+  mark(result.status, 'local');
   ask(name, p, result);
-  $('verdict').textContent = said[result.status];
-  $('verdict').className = result.status === 'Valid' ? 'good' : 'bad';
   $('why').textContent = why;
   for (const b of document.querySelectorAll('[data-try]')) b.setAttribute('aria-pressed', String(b.dataset.try === name));
   // A used receipt still fits. It is shut out by the contract's list of used notes, and the label says so.
@@ -108,11 +116,17 @@ async function ask(name, p, result) {
     let answer;
     try { answer = readAnswer(await request(url, 'eth_call', params)); } catch { continue; }
     if (answer.status === result.status && answer.commitment === result.commitment) {
+      if (mine === asked) mark(result.status, 'confirmed');
       return say(`A BNB Chain node just ran the Tallygate contract on this receipt, with AnomaPay's live contracts. Its answer: ${answer.status}.`, 'done');
     }
-    if (answer.status === 'AnomaPayPaused' || answer.status === 'LogicDenied') return say(`A BNB Chain node ran the contract. AnomaPay is stopped right now, so the real gate is shut: ${answer.status}.`, 'done');
+    if (answer.status === 'AnomaPayPaused' || answer.status === 'LogicDenied') {
+      if (mine === asked) mark(result.status, 'differs');
+      return say(`A BNB Chain node ran the contract. AnomaPay is stopped right now, so the real gate is shut: ${answer.status}.`, 'done');
+    }
+    if (mine === asked) mark(result.status, 'differs');
     return say(`The contract on a BNB Chain node disagrees with this page: ${answer.status}.`, 'differs');
   }
+  if (mine === asked) mark(result.status, 'silent');
   say('No BNB Chain node answered, so only this page has checked the receipt.', 'silent');
 }
 const el = (tag, text) => Object.assign(document.createElement(tag), { textContent: text });
@@ -139,6 +153,24 @@ function draw(mine, theirs, gap, label = 'Your receipt') {
   $('stick').querySelectorAll('g').forEach((g) => g.remove());
   $('stick').append(half(mine, -1, '#c98b3c', label, 47, '#2b1b06'), half(theirs, 1, '#204b46', "AnomaPay's tree", 156, '#fff'));
 }
+
+/** Editing the holder after a result must not leave the old answer standing for the new address. */
+function invalidate() {
+  if (!honest || $('holder').value.trim().toLowerCase() === honest.order.holder) return;
+  asked++; // a node answer for the old address must not revive the result
+  honest = undefined;
+  $('verdict').textContent = STALE_VERDICT;
+  $('verdict').className = 'local';
+  $('banner').textContent = STALE_BANNER;
+  $('banner').hidden = false;
+  $('node').textContent = '';
+  $('why').textContent = 'When the two halves fit, the gate opens. Once.';
+  $('cheats').hidden = $('seen').hidden = $('details').hidden = true;
+  for (const b of document.querySelectorAll('[data-try]')) b.setAttribute('aria-pressed', 'false');
+  $('pay').textContent = 'Pay privately';
+  draw(random(), random(), 14);
+}
+$('holder').addEventListener('input', invalidate);
 
 const help = $('holderhelp').textContent;
 $('holder').value = random(20);
