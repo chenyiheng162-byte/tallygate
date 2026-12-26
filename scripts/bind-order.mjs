@@ -7,14 +7,27 @@
 // anybody can show the receipt (the pass still goes to the holder named here).
 import { randomBytes } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
+import { keccak_256 } from '@noble/hashes/sha3.js';
 import { hex, orderSeed } from '../src/note.js';
 
 const ADDRESS = /^0x[0-9a-f]{40}$/i;
 const SALT = /^0x[0-9a-f]{64}$/i;
 
+// EIP-55: the capitals of a mixed-case address are a checksum. A mistyped holder would get the pass
+// while the buyer's money is already with the shop, so a failed checksum stops here.
+function checksumOk(address) {
+  const body = address.slice(2);
+  if (body === body.toLowerCase() || body === body.toUpperCase()) return true; // carries no checksum
+  const hash = hex(keccak_256(new TextEncoder().encode(body.toLowerCase()))).slice(2);
+  return [...body].every((c, i) => c === (parseInt(hash[i], 16) >= 8 ? c.toUpperCase() : c.toLowerCase()));
+}
+
 export function planOrder({ chainId = 56, gate, itemId, holder, salt } = {}) {
   if (!ADDRESS.test(gate ?? '')) throw new Error('--gate must be the Tallygate contract address (0x + 40 hex)');
   if (!ADDRESS.test(holder ?? '')) throw new Error('--holder must be the wallet that gets the pass (0x + 40 hex)');
+  for (const [flag, address] of [['--gate', gate], ['--holder', holder]]) {
+    if (!checksumOk(address)) throw new Error(`${flag} fails the address checksum: a character or a capital is wrong. Copy it again`);
+  }
   if (!/^\d+$/.test(String(itemId ?? ''))) throw new Error('--item must be the item id the shop listed (a whole number)');
   if (salt !== undefined && !SALT.test(salt)) throw new Error('--salt must be 32 bytes (0x + 64 hex)');
   if (!Number.isSafeInteger(Number(chainId)) || Number(chainId) <= 0) throw new Error('--chain must be a chain id (56 for BNB Smart Chain)');
@@ -50,7 +63,10 @@ export function parseArgs(argv) {
   for (let i = 0; i < argv.length; i++) {
     const m = argv[i].match(/^--(gate|item|holder|salt|chain)(?:=(.*))?$/);
     if (!m) throw new Error(`unknown argument: ${argv[i]} (want --gate, --item, --holder, --salt, --chain)`);
-    out[{ gate: 'gate', item: 'itemId', holder: 'holder', salt: 'salt', chain: 'chainId' }[m[1]]] = m[2] ?? argv[++i];
+    const value = m[2] ?? argv[++i];
+    // Without this, a bare "--salt" or "--chain" would quietly fall back to a new salt or chain 56.
+    if (value === undefined || value === '' || value.startsWith('--')) throw new Error(`--${m[1]} needs a value`);
+    out[{ gate: 'gate', item: 'itemId', holder: 'holder', salt: 'salt', chain: 'chainId' }[m[1]]] = value;
   }
   return out;
 }

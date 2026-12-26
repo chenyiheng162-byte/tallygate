@@ -29,6 +29,20 @@ test('a fresh salt is made when none is given, and bad input is refused', () => 
   assert.throws(() => parseArgs(['--send']), /unknown argument/);
 });
 
+test('a mistyped checksummed address is refused, and a flag without a value', () => {
+  // The first example address of EIP-55, then the same with one capital lowered.
+  const good = '0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed';
+  const bad = '0x5aaeb6053F3E94C9b9A09f33669435E7Ef1BeAed';
+  for (const address of [good, good.toLowerCase(), '0x' + good.slice(2).toUpperCase()]) {
+    assert.equal(planOrder({ gate, itemId: 0, holder: address, salt }).order.holder, good.toLowerCase());
+  }
+  assert.throws(() => planOrder({ gate, itemId: 0, holder: bad }), /--holder fails the address checksum/);
+  assert.throws(() => planOrder({ gate: bad, itemId: 0, holder }), /--gate fails the address checksum/);
+  assert.throws(() => parseArgs(['--salt']), /--salt needs a value/);
+  assert.throws(() => parseArgs(['--chain', '--item', '0']), /--chain needs a value/);
+  assert.throws(() => parseArgs(['--salt=']), /--salt needs a value/);
+});
+
 test('the command line prints the seed and the buyer steps, offline', async () => {
   const { stdout } = await promisify(execFile)(process.execPath,
     ['scripts/bind-order.mjs', '--gate', gate, '--item', '3', '--holder', holder, '--salt', salt],
