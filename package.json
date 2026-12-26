@@ -10,13 +10,14 @@
   },
   "scripts": {
     "build": "hardhat build",
-    "test": "node --test test/note.test.mjs test/sdk.test.mjs",
+    "test": "node --test test/note.test.mjs test/sdk.test.mjs test/rpc.test.mjs test/verdict.test.mjs test/page-copy.test.mjs test/chrome.test.mjs test/links.test.mjs test/bind-order.test.mjs",
     "test:fork": "hardhat build && node --test --test-timeout=600000 test/fork.test.mjs",
     "test:circuits": "cargo build --locked --manifest-path prover/Cargo.toml && hardhat build && PROVER=prover/target/debug/tallygate-prover node --test --test-timeout=600000 test/fork.test.mjs",
     "test:proofs": "hardhat build && PROOFS=evidence/real-proof node --test --test-timeout=600000 test/fork.test.mjs",
     "check:live": "node scripts/check-live.mjs",
     "web": "node scripts/build-web.mjs",
-    "test:page": "node test/page.check.mjs"
+    "test:page": "node test/page.check.mjs",
+    "bind-order": "node scripts/bind-order.mjs"
   },
   "devDependencies": {
     "@anomaorg/anoma-app-sdk": "2.0.1",

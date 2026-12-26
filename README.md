@@ -54,6 +54,14 @@ const paid = logic.createTransferResource({                           // AnomaPa
 const bound = bindToOrder(Resource, paid, orderSeed(order));          // the one extra step
 ```
 
+The first step runs offline today, with no wallet, signing or sending:
+
+```
+npm run bind-order -- --gate 0x… --item 0 --holder 0x…
+```
+
+It makes the salt (keep it secret), prints the seed and the remaining buyer steps. What does not exist yet is the rest of that client: building and relaying the SDK payment around `bindToOrder`. Until somebody ships it, a buyer cannot pay from AnomaPay's official app, because the app cannot choose the seed; with a wrong seed the shop still gets the money and only the shop can refund.
+
 From there the payment goes on as usual. `test/sdk.test.mjs` runs these lines with the SDK and compares the commitment with ours. `TreeEdge` computes the Merkle path from the hashes that the adapter stores, so the buyer does not download the other notes: read `commitmentCount` and `commitmentTreeLeftSiblings` just before the payment, then add the commitments created since.
 
 A shop that delivers off chain can call `check` with `eth_call`. Then the receipt never goes on the chain, but the node that answers sees it: ask your own. `check` writes nothing, so such a shop must do two things itself: remember the commitments it has served (`check` returns them), and have the buyer sign with the holder's wallet, because anybody who has a copy of the receipt can show it.
@@ -85,10 +93,12 @@ npm run test:fork
 npm run test:circuits   # needs Rust
 npm run test:proofs     # the recorded run with real proofs, repeated on a fork
 npm run check:live      # the two deposit proofs against the live adapter
-npm run web && CHROME=/path/to/chrome npm run test:page
+npm run web && npm run test:page   # 375, 390 and 1280 px wide; CHROME=/path/to/chrome if yours is not found
 ```
 
-`BSC_RPC` sets the node to fork from, and the node `check:live` asks.
+`test:page` finds Chrome itself (PATH, the usual Linux/macOS spots, Playwright's cache under `~/.cache/ms-playwright`) and adds `--no-sandbox` when run as root; set `CHROME=/path/to/chrome` to point it elsewhere, or `CHROME_NO_SANDBOX=1` to force that flag. If Chrome fails to start, the error includes its stderr.
+
+`BSC_RPC` sets the node to fork from, and the node `check:live` asks. Unset, both use the default in `src/rpc.js`, `https://bsc-rpc.publicnode.com`. **The fork tests need an archive node**: they read state at an old block, and a node without archive answers `missing trie node` (the old default, `bsc-dataseed.binance.org`, also timed out in review). If you set `BSC_RPC`, point it at an archive-capable node. `npm run test:fork` took about three minutes in one measured run (173s; your network will differ), most of it waiting on that node. `npm run check:live` is a read-only `eth_call` against the live adapter (below), so it needs no archive. `npm run test:proofs` replays the recorded real-proof run on a fork; leave `BSC_RPC` unset for it, as explained under "With real proofs".
 
 `check:live` sends nothing. It is an `eth_call` on BNB Smart Chain, with the test account's USDT and allowance set, and the code at that account cleared, for that one read (the account is Hardhat's public test key, which carries delegation code on BNB Chain): AnomaPay's deployed adapter accepts the two deposit transactions of the recorded run, and refuses each with one digit of the proof changed. The other two spend notes that exist only on the fork.
 

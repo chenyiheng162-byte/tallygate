@@ -5,8 +5,9 @@
 import { readFileSync } from 'node:fs';
 import { createPublicClient, encodeAbiParameters, http, keccak256, maxUint256, parseEther, toHex } from 'viem';
 import { ADAPTER, PERMIT2, USDT, adapterAbi } from '../src/anomapay.js';
+import { bscRpc } from '../src/rpc.js';
 
-const client = createPublicClient({ transport: http(process.env.BSC_RPC || 'https://bsc-dataseed.binance.org') });
+const client = createPublicClient({ transport: http(bscRpc()) });
 const buyer = '0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266'; // Hardhat's first test account
 const slot = (address, at) => keccak256(encodeAbiParameters([{ type: 'address' }, { type: 'uint256' }], [address, at]));
 const allowance = keccak256(encodeAbiParameters([{ type: 'address' }, { type: 'bytes32' }], [PERMIT2, slot(buyer, 2n)]));
