@@ -90,7 +90,7 @@ npm run web && CHROME=/path/to/chrome npm run test:page
 
 `BSC_RPC` sets the node to fork from, and the node `check:live` asks.
 
-`check:live` sends nothing. It is an `eth_call` on BNB Smart Chain, with the test account's USDT and allowance set for that one read: AnomaPay's deployed adapter accepts the two deposit transactions of the recorded run, and refuses each with one digit of the proof changed. The other two spend notes that exist only on the fork.
+`check:live` sends nothing. It is an `eth_call` on BNB Smart Chain, with the test account's USDT and allowance set, and the code at that account cleared, for that one read (the account is Hardhat's public test key, which carries delegation code on BNB Chain): AnomaPay's deployed adapter accepts the two deposit transactions of the recorded run, and refuses each with one digit of the proof changed. The other two spend notes that exist only on the fork.
 
 ### With real proofs
 

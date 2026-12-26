@@ -1,5 +1,6 @@
 // Asks AnomaPay's adapter on the live BNB Chain about the recorded deposit proofs. It only reads: an eth_call, with
-// the test account's USDT and allowance set for that one call. Nothing is signed or sent.
+// the test account's USDT and allowance set, and its code cleared (somebody has put
+// delegation code on this public Hardhat key), for that one call. Nothing is signed or sent.
 // Transactions 3 and 4 of the run spend notes that exist only on the fork, so only the two deposits can be asked.
 import { readFileSync } from 'node:fs';
 import { createPublicClient, encodeAbiParameters, http, keccak256, maxUint256, parseEther, toHex } from 'viem';
