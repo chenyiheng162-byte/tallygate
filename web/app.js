@@ -176,7 +176,7 @@ const again = note.checkReceipt({
   logicRef: run.logicRef, forwarder: run.forwarder, item: run.item, order: run.order, receipt: run.receipt, isRoot: (r) => r === run.root, isUsed: () => false,
 });
 $('proof').textContent = (REAL_PROOF_RUN
-  ? 'Every transaction carried a real Groth16 proof that we made with the public circuits, and the RISC Zero verifier AnomaPay uses accepted it. '
+  ? 'Every AnomaPay transaction carried a real Groth16 proof that we made with the public circuits, and the RISC Zero verifier AnomaPay uses accepted it. '
   : "One part was replaced: the check of the zero-knowledge proof accepts everything in this run. AnomaPay's tree, nullifiers, balance check, token forwarder, Permit2 and USDT were the real contracts. "
     + (run.proof.startsWith('circuit') ? "Every transaction also passed the rules of AnomaPay's published circuits, run without making a proof. " : '')
     + 'The repository has a workflow that makes real proofs; it has not run yet. ')

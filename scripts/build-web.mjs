@@ -9,4 +9,4 @@ await build({
   entryPoints: ['web/app.js'], bundle: true, minify: true, format: 'esm', target: 'es2022', outfile: 'dist/app.js', legalComments: 'linked',
   define: { FORK_RUN: JSON.stringify(await run('fork-run.json')), REAL_PROOF_RUN: JSON.stringify(await run('real-proof/run.json')) },
 });
-for (const f of ['index.html', 'style.css']) await cp(`web/${f}`, `dist/${f}`);
+for (const f of ['index.html', 'style.css', 'pitch.mp4']) await cp(`web/${f}`, `dist/${f}`);
