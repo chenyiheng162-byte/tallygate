@@ -173,13 +173,19 @@ function invalidate() {
 $('holder').addEventListener('input', invalidate);
 
 const help = $('holderhelp').textContent;
+const WRONG = {
+  form: 'An address is 0x and 40 characters, 0-9 and a-f.',
+  zero: 'That is the zero address: nobody holds it.',
+  checksum: 'A character or a capital is wrong: the address fails its checksum. Copy it again.',
+};
 $('holder').value = random(20);
 $('pay').addEventListener('click', () => {
-  const holder = $('holder').value.trim().toLowerCase();
-  const good = /^0x[0-9a-f]{40}$/.test(holder);
-  $('holder').setAttribute('aria-invalid', String(!good));
-  $('holderhelp').textContent = good ? help : 'An address is 0x and 40 characters, 0-9 and a-f.';
-  if (!good) return $('holder').focus();
+  const typed = $('holder').value.trim();
+  const problem = note.addressProblem(typed); // before lower-casing: the capitals are a checksum
+  $('holder').setAttribute('aria-invalid', String(Boolean(problem)));
+  $('holderhelp').textContent = WRONG[problem] ?? help;
+  if (problem) return $('holder').focus();
+  const holder = typed.toLowerCase();
   honest = pay(holder);
   $('seenholder').textContent = short(holder);
   $('seennote').textContent = short(honest.leaf);

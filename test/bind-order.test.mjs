@@ -38,6 +38,8 @@ test('a mistyped checksummed address is refused, and a flag without a value', ()
   }
   assert.throws(() => planOrder({ gate, itemId: 0, holder: bad }), /--holder fails the address checksum/);
   assert.throws(() => planOrder({ gate: bad, itemId: 0, holder }), /--gate fails the address checksum/);
+  assert.throws(() => planOrder({ gate, itemId: 0, holder: '0x' + '00'.repeat(20) }), /--holder is the zero address/);
+  assert.throws(() => planOrder({ gate: '0x' + '00'.repeat(20), itemId: 0, holder }), /--gate is the zero address/);
   assert.throws(() => parseArgs(['--salt']), /--salt needs a value/);
   assert.throws(() => parseArgs(['--chain', '--item', '0']), /--chain needs a value/);
   assert.throws(() => parseArgs(['--salt=']), /--salt needs a value/);

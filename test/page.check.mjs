@@ -72,6 +72,12 @@ try {
     const mine = '0x52908400098527886E0F7030069857D2E4169EE7';
     await js("document.getElementById('holder').value = '0x12'; document.getElementById('pay').click()");
     assert.equal(await js("document.getElementById('cheats').hidden"), true, 'a wrong address must not pay');
+    for (const [typed, why] of [['0x5aaeb6053F3E94C9b9A09f33669435E7Ef1BeAed', /checksum/], ['0x' + '00'.repeat(20), /zero address/]]) {
+      await js(`document.getElementById('holder').value = '${typed}'; document.getElementById('pay').click()`);
+      assert.equal(await js("document.getElementById('cheats').hidden"), true, `${typed} must not pay`);
+      assert.match(await js("document.getElementById('holderhelp').textContent"), why);
+      assert.ok((await js('document.documentElement.scrollWidth')) <= width, `${width}: the refusal does not scroll sideways`);
+    }
     await js(`document.getElementById('holder').value = '${mine}'; document.getElementById('holder').blur(); document.getElementById('pay').click()`);
     await pause(900);
     assert.match(await js("document.getElementById('verdict').textContent"), /^Gate open( \(local check only\))?$/);

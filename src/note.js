@@ -1,5 +1,6 @@
 // The note, tree and receipt arithmetic of Tallygate. No network, no keys. Works in Node and in a browser.
 import { sha256 } from '@noble/hashes/sha2.js';
+import { keccak_256 } from '@noble/hashes/sha3.js';
 import { secp256k1 } from '@noble/curves/secp256k1.js';
 
 const te = new TextEncoder();
@@ -11,6 +12,20 @@ export function bytes(h, length) {
   const out = Uint8Array.from(h.slice(2).match(/../g) ?? [], (x) => parseInt(x, 16));
   if (length !== undefined && out.length !== length) throw new Error(`expected ${length} bytes, got ${out.length}`);
   return out;
+}
+/**
+ * Why a typed address cannot take a pass or be a gate: 'form', 'zero', 'checksum', or '' when it can.
+ * The capitals of a mixed-case address are its EIP-55 checksum. A mistyped holder would get the pass while the
+ * buyer's money is already with the shop, so both the page and bind-order stop on a failed one.
+ */
+export function addressProblem(address) {
+  if (!/^0x[0-9a-f]{40}$/i.test(address ?? '')) return 'form';
+  const body = address.slice(2);
+  if (/^0{40}$/.test(body)) return 'zero';
+  if (body === body.toLowerCase() || body === body.toUpperCase()) return ''; // carries no checksum
+  const hash = hex(keccak_256(te.encode(body.toLowerCase()))).slice(2);
+  const ok = [...body].every((c, i) => c === (parseInt(hash[i], 16) >= 8 ? c.toUpperCase() : c.toLowerCase()));
+  return ok ? '' : 'checksum';
 }
 export function uint(value, length) {
   let v = BigInt(value);
