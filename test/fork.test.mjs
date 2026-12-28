@@ -8,7 +8,7 @@ import { test, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { cpSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import hre from 'hardhat';
-import { encodeAbiParameters, erc20Abi, keccak256, parseEther, parseEventLogs, toHex } from 'viem';
+import { encodeAbiParameters, erc20Abi, keccak256, parseEther, parseAbi, parseEventLogs, toHex } from 'viem';
 import * as note from '../src/note.js';
 import { ADAPTER, FORWARDER, PERMIT2, USDT, adapterAbi, forwarderAbi, routerAbi, verifierAbi } from '../src/anomapay.js';
 import { STATUS, gateCall, readAnswer } from '../src/live.js';
@@ -22,7 +22,7 @@ const REAL_PROOFS = Boolean(PROOFS) && !REHEARSE;
 const ONLY_PURCHASE = Boolean(PLAN || PROOFS);
 const CIRCUITS = Boolean(process.env.PROVER);
 const PROOF = REAL_PROOFS ? 'groth16' : CIRCUITS ? 'circuit constraints checked, proof stubbed' : 'stubbed';
-let viem, pub, rpc, buyer, seller, fresh, relayer, gate, logicRef, selector, kinds, itemId, verifierFacts, start;
+let viem, pub, rpc, buyer, seller, fresh, relayer, gate, logicRef, selector, kinds, itemId, verifierFacts, verifier, start;
 const leaves = []; // every note created since `start`, the edge of the mainnet tree at the fork
 const shop = person();
 const buyerKeys = person();
@@ -129,7 +129,7 @@ before(async () => {
   selector = await read('RISC_ZERO_VERIFIER_SELECTOR');
   kinds = await read('EMPTY_KIND_TREE_ROOT');
   logicRef = await pub.readContract({ address: FORWARDER, abi: forwarderAbi, functionName: 'getLogicRef' });
-  const verifier = await findVerifier();
+  verifier = await findVerifier();
   if (!REAL_PROOFS) await replaceVerifier(rpc, verifier);
   const slot = keccak256(encodeAbiParameters([{ type: 'address' }, { type: 'uint256' }], [buyer.account.address, 1n]));
   await rpc.setStorageAt({ address: USDT, index: slot, value: toHex(parseEther('100'), { size: 32 }) });
@@ -278,6 +278,15 @@ test('the gate stays shut while AnomaPay is paused or its token logic is denied'
     assert.equal(STATUS[code], 'LogicDenied');
     await rpc.revert({ id: before });
   }
+  // The emergency stop of the RISC Zero verifier, with the adapter itself still running. The stand-in answers
+  // `true` to every call, `paused()` included.
+  const running = await rpc.snapshot();
+  await rpc.setCode({ address: verifier, bytecode: '0x600160005260206000f3' });
+  const verifierPaused = pub.readContract({ address: ADAPTER, abi: parseAbi(['function riscZeroVerifierPaused() view returns (bool)']), functionName: 'riscZeroVerifierPaused' });
+  assert.deepEqual([await read('paused'), await verifierPaused], [false, true]);
+  const [stopped] = await gate.read.check([itemId, fresh.account.address, p.receipt]);
+  assert.equal(STATUS[stopped], 'AnomaPayPaused');
+  await rpc.revert({ id: running });
   await admin.writeContract({ address: ADAPTER, abi: adapterAbi, functionName: 'pause' });
   assert.equal(await status(itemId, fresh.account.address, p.receipt), 'AnomaPayPaused');
 });
