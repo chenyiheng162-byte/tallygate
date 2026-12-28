@@ -164,6 +164,15 @@ test('the deployed verifier accepts proofs of the version the prover is pinned t
   assert.deepEqual(verifierFacts, { version: '3.2.0', selector, root0: reversed(CONTROL_ROOT.slice(0, 32)), root1: reversed(CONTROL_ROOT.slice(32)), id: reversed(IDENTITY_ID) });
 });
 
+test('a listing without a token, a price or the shop keys is refused', async () => {
+  const good = [USDT, PRICE, shop.valueRef, shop.nkCommitment];
+  const count = await gate.read.itemCount();
+  for (const [at, zero] of [[0, '0x' + '0'.repeat(40)], [1, 0n], [2, '0x' + '0'.repeat(64)], [3, '0x' + '0'.repeat(64)]]) {
+    await assert.rejects(gate.write.list(good.with(at, zero), { account: seller.account }), /BadItem/);
+  }
+  assert.equal(await gate.read.itemCount(), count);
+});
+
 test('JS and Solidity derive the same seed', async () => {
   const order = orderFor(fresh.account.address);
   assert.equal(note.orderSeed(order), await gate.read.orderSeed([order.itemId, order.holder, order.salt]));
