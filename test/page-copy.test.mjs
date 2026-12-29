@@ -26,5 +26,8 @@ test('What ran says the fork verifier was replaced and links the README table', 
 
 test('a payment made before the live tree arrived is not said to be added to it', async () => {
   const app = await readFile(new URL('../web/app.js', import.meta.url), 'utf8');
-  assert.match(app, /\(honest \? 'You paid before this tree arrived: press “Pay again” [^']*' : 'Your pretended payment is added to a copy of this tree\.'\)/);
+  assert.match(app, /\(honest && honest\.on !== edge\s+\? 'You paid before this tree arrived: press “Pay again” [^']*' : 'Your pretended payment is added to a copy of this tree\.'\)/);
+  // The line is written again after a new payment and after the address changes, so it does not outlive its receipt.
+  assert.match(app, /honest = pay\(holder\);\s+showLive\(\);/);
+  assert.match(app, /honest = undefined;\s+showLive\(\);/);
 });

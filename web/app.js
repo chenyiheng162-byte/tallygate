@@ -41,10 +41,9 @@ const SELECTORS = ['0xc44956d1', '0x663cbf9d', '0xbdeb442d'];
       const root = new note.TreeEdge(live.count, live.left).root();
       if (root !== live.root) throw new Error('the roots differ');
       edge = live;
-      $('livetext').textContent = `AnomaPay holds ${live.count.toLocaleString('en')} notes on BNB Chain at block ${live.block.toLocaleString('en')}. `
-        + `This page rebuilt the root of their tree from ${live.left.length} hashes and got ${short(root)}, the same as the contract. `
-        // Pay pressed before this answer came: that receipt sits on the saved tree, not on this one.
-        + (honest ? 'You paid before this tree arrived: press “Pay again” to add your payment to it.' : 'Your pretended payment is added to a copy of this tree.');
+      liveText = `AnomaPay holds ${live.count.toLocaleString('en')} notes on BNB Chain at block ${live.block.toLocaleString('en')}. `
+        + `This page rebuilt the root of their tree from ${live.left.length} hashes and got ${short(root)}, the same as the contract. `;
+      showLive();
       return;
     } catch { /* try the next node */ }
   }
@@ -56,6 +55,14 @@ const item = { token: USDT, price: PRICE, valueRef: shop.valueRef, nkCommitment:
 const gate = savedOrder.gate;
 const stranger = random(20);
 let honest;
+let liveText; // set once the live tree is in
+
+/** A receipt made before the live tree arrived sits on the saved one, and the line says so only while it does. */
+function showLive() {
+  if (!liveText) return;
+  $('livetext').textContent = liveText + (honest && honest.on !== edge
+    ? 'You paid before this tree arrived: press “Pay again” to add your payment to it.' : 'Your pretended payment is added to a copy of this tree.');
+}
 
 /** Adds a payment note to a copy of the tree. `change` is what a cheater does differently. */
 function pay(holder, change = {}) {
@@ -63,7 +70,7 @@ function pay(holder, change = {}) {
   const paid = { ...note.orderNote({ logicRef, forwarder: FORWARDER, item, order, nonce: random() }), ...change };
   const leaf = note.commitment(paid);
   const tree = new note.TreeEdge(edge.count, edge.left, [leaf, random()]); // the second note is the change
-  return { order, leaf, root: tree.root(), receipt: { salt: order.salt, nonce: paid.nonce, ...tree.path(leaf) } };
+  return { order, leaf, on: edge, root: tree.root(), receipt: { salt: order.salt, nonce: paid.nonce, ...tree.path(leaf) } };
 }
 const check = (p, holder = p.order.holder, used = false) => note.checkReceipt({
   logicRef, forwarder: FORWARDER, item, order: { ...p.order, holder }, receipt: p.receipt, isRoot: (r) => r === p.root, isUsed: () => used,
@@ -161,6 +168,7 @@ function invalidate() {
   if (!honest || $('holder').value.trim().toLowerCase() === honest.order.holder) return;
   asked++; // a node answer for the old address must not revive the result
   honest = undefined;
+  showLive();
   $('verdict').textContent = STALE_VERDICT;
   $('verdict').className = 'local';
   $('banner').textContent = STALE_BANNER;
@@ -189,6 +197,7 @@ $('pay').addEventListener('click', () => {
   if (problem) return $('holder').focus();
   const holder = typed.toLowerCase();
   honest = pay(holder);
+  showLive();
   $('seenholder').textContent = short(holder);
   $('seennote').textContent = short(honest.leaf);
   $('cheats').hidden = $('seen').hidden = $('details').hidden = false;
