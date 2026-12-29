@@ -3,7 +3,7 @@
 // delegation code on this public Hardhat key), for that one call. Nothing is signed or sent.
 // Transactions 3 and 4 of the run spend notes that exist only on the fork, so only the two deposits can be asked.
 import { readFileSync } from 'node:fs';
-import { ContractFunctionRevertedError, createPublicClient, encodeAbiParameters, http, keccak256, maxUint256, parseEther, toHex } from 'viem';
+import { ContractFunctionRevertedError, createPublicClient, encodeAbiParameters, ExecutionRevertedError, http, keccak256, maxUint256, parseEther, toHex } from 'viem';
 import { ADAPTER, PERMIT2, USDT, adapterAbi } from '../src/anomapay.js';
 import { bscRpc } from '../src/rpc.js';
 
@@ -23,9 +23,10 @@ async function ask(tx) {
     await client.simulateContract({ address: ADAPTER, abi: adapterAbi, functionName: 'execute', args: [tx], account: buyer, stateOverride });
     return 'accepted';
   } catch (e) {
-    // Only revert data is the contract's answer. A rate limit or a lost connection says nothing about the proof.
-    const revert = e.walk?.((x) => x instanceof ContractFunctionRevertedError);
-    if (!revert?.raw || revert.raw === '0x') return `the node did not answer: ${e.shortMessage ?? e.message}`;
+    // Only a revert is the contract's answer. A rate limit or a lost connection says nothing about the proof.
+    const revert = e.walk?.((x) => x instanceof ContractFunctionRevertedError || x instanceof ExecutionRevertedError);
+    if (!revert) return `the node did not answer: ${e.shortMessage ?? e.message}`;
+    if (!revert.raw || revert.raw === '0x') return 'refused without a reason';
     return `refused: ${revert.signature ?? revert.data?.errorName ?? revert.raw.slice(0, 10)}`;
   }
 }

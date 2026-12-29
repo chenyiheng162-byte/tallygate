@@ -36,3 +36,10 @@ test('a revert from the contract is reported as a refusal', async (t) => {
   assert.equal(code, 1); // the recorded deposit has to be accepted
   assert.match(stdout, /deposit 1 as recorded: refused: 0x439cc0cd/);
 });
+
+test('a revert that carries no data is still a refusal, not a silent node', async (t) => {
+  for (const code of [3, -32000]) {
+    const { stdout } = await run(t, () => ({ error: { code, message: 'execution reverted' } }));
+    assert.match(stdout, /deposit 1 as recorded: refused without a reason/);
+  }
+});
