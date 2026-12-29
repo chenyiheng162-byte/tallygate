@@ -23,3 +23,8 @@ test('What ran says the fork verifier was replaced and links the README table', 
   assert.match(readme, /^## What ran$/m, 'the linked anchor exists in the README');
   assert.match(readme, /The RISC Zero verifier accepts any proof/);
 });
+
+test('a payment made before the live tree arrived is not said to be added to it', async () => {
+  const app = await readFile(new URL('../web/app.js', import.meta.url), 'utf8');
+  assert.match(app, /\(honest \? 'You paid before this tree arrived: press “Pay again” [^']*' : 'Your pretended payment is added to a copy of this tree\.'\)/);
+});

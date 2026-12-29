@@ -42,7 +42,9 @@ const SELECTORS = ['0xc44956d1', '0x663cbf9d', '0xbdeb442d'];
       if (root !== live.root) throw new Error('the roots differ');
       edge = live;
       $('livetext').textContent = `AnomaPay holds ${live.count.toLocaleString('en')} notes on BNB Chain at block ${live.block.toLocaleString('en')}. `
-        + `This page rebuilt the root of their tree from ${live.left.length} hashes and got ${short(root)}, the same as the contract. Your pretended payment is added to a copy of this tree.`;
+        + `This page rebuilt the root of their tree from ${live.left.length} hashes and got ${short(root)}, the same as the contract. `
+        // Pay pressed before this answer came: that receipt sits on the saved tree, not on this one.
+        + (honest ? 'You paid before this tree arrived: press “Pay again” to add your payment to it.' : 'Your pretended payment is added to a copy of this tree.');
       return;
     } catch { /* try the next node */ }
   }
