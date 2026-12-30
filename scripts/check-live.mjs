@@ -31,7 +31,13 @@ async function ask(tx) {
   }
 }
 
-console.log(`chain ${await client.getChainId()}, block ${await client.getBlockNumber()}`);
+// A node that is down, or a mistyped BSC_RPC, gets one line, not a stack trace. The URL stays out of it: it may hold a key.
+try {
+  console.log(`chain ${await client.getChainId()}, block ${await client.getBlockNumber()}`);
+} catch (e) {
+  console.error(`the node did not answer: ${e.shortMessage ?? 'request failed'} Check BSC_RPC, or try again later.`);
+  process.exit(1);
+}
 for (const n of [1, 2]) {
   const tx = JSON.parse(readFileSync(`evidence/real-proof/${n}.proof.json`, 'utf8'));
   const proof = tx.aggregationProof;

@@ -43,3 +43,14 @@ test('a revert that carries no data is still a refusal, not a silent node', asyn
     assert.match(stdout, /deposit 1 as recorded: refused without a reason/);
   }
 });
+
+test('an unusable node gets one line, without the stack trace or the URL', async () => {
+  const env = { ...process.env, BSC_RPC: 'not-a-url?key=hidden' };
+  const { code, stderr } = await new Promise((done) => {
+    execFile(process.execPath, ['scripts/check-live.mjs'], { env }, (error, stdout, stderr) => done({ code: error?.code ?? 0, stderr }));
+  });
+  assert.equal(code, 1);
+  assert.match(stderr, /^the node did not answer: .*Check BSC_RPC/);
+  assert.equal(stderr.trim().split('\n').length, 1);
+  assert.doesNotMatch(stderr, /hidden/);
+});
